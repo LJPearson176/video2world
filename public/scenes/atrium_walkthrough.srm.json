@@ -1,0 +1,5071 @@
+{
+  "schema_version": "0.1.0",
+  "scene_id": "atrium_walkthrough_001",
+  "title": "Courtyard Atrium Walkthrough \u2014 Occlusion & Epistemic Benchmark",
+  "description": "16.0s handheld capture of an architectural courtyard with two moving pedestrians and an autonomous delivery rover. Demonstrates persistent metric scene graph compilation, L0-L3 procedural abstraction switching, foreground pier occlusion (person_001), and frustum exit tracking (vehicle_001).",
+  "compiled_at": "2026-11-27T16:36:49Z",
+  "coordinate_system": {
+    "frame": "world_metric",
+    "handedness": "right_handed",
+    "up_axis": "Y",
+    "unit": "meter",
+    "gravity_aligned": true,
+    "scale_source": "metric_depth_prior"
+  },
+  "source_media": {
+    "duration": 16.0,
+    "fps": 30.0,
+    "resolution": [
+      1920,
+      1080
+    ],
+    "keyframes": [
+      0.0,
+      1.6,
+      3.2,
+      4.8,
+      6.4,
+      8.0,
+      9.6,
+      11.2,
+      12.8,
+      14.4,
+      16.0
+    ],
+    "scene_cuts": []
+  },
+  "camera": {
+    "id": "camera_main",
+    "intrinsics": {
+      "fov_y_deg": 50.0,
+      "aspect": 1.777778,
+      "near": 0.15,
+      "far": 75.0,
+      "focal_px": [
+        1371.0,
+        1371.0
+      ],
+      "principal_px": [
+        960.0,
+        540.0
+      ]
+    },
+    "trajectory": [
+      {
+        "time": 0.0,
+        "position": [
+          -0.95,
+          1.76,
+          7.75
+        ],
+        "quaternion": [
+          -0.035291,
+          -0.050389,
+          -0.001782,
+          0.998104
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 0.4,
+        "position": [
+          -0.8884,
+          1.7789,
+          7.7337
+        ],
+        "quaternion": [
+          -0.036538,
+          -0.047126,
+          -0.001725,
+          0.998219
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 0.8,
+        "position": [
+          -0.8268,
+          1.7893,
+          7.7175
+        ],
+        "quaternion": [
+          -0.037272,
+          -0.04384,
+          -0.001637,
+          0.998342
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 1.2,
+        "position": [
+          -0.7655,
+          1.7868,
+          7.7012
+        ],
+        "quaternion": [
+          -0.037219,
+          -0.040563,
+          -0.001512,
+          0.998482
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 1.6,
+        "position": [
+          -0.7044,
+          1.7723,
+          7.685
+        ],
+        "quaternion": [
+          -0.036429,
+          -0.037275,
+          -0.00136,
+          0.99864
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 2.0,
+        "position": [
+          -0.6436,
+          1.7523,
+          7.6688
+        ],
+        "quaternion": [
+          -0.035295,
+          -0.033989,
+          -0.001201,
+          0.998798
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 2.4,
+        "position": [
+          -0.5833,
+          1.7358,
+          7.6525
+        ],
+        "quaternion": [
+          -0.034368,
+          -0.030724,
+          -0.001057,
+          0.998936
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 2.8,
+        "position": [
+          -0.5235,
+          1.73,
+          7.6363
+        ],
+        "quaternion": [
+          -0.034096,
+          -0.027465,
+          -0.000937,
+          0.999041
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 3.2,
+        "position": [
+          -0.4642,
+          1.7376,
+          7.62
+        ],
+        "quaternion": [
+          -0.034649,
+          -0.024228,
+          -0.00084,
+          0.999105
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 3.6,
+        "position": [
+          -0.4056,
+          1.7551,
+          7.6037
+        ],
+        "quaternion": [
+          -0.035818,
+          -0.021013,
+          -0.000753,
+          0.999137
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 4.0,
+        "position": [
+          -0.3477,
+          1.7748,
+          7.5875
+        ],
+        "quaternion": [
+          -0.037127,
+          -0.017832,
+          -0.000663,
+          0.999151
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 4.4,
+        "position": [
+          -0.2906,
+          1.7879,
+          7.5713
+        ],
+        "quaternion": [
+          -0.038027,
+          -0.014687,
+          -0.000559,
+          0.999169
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 4.8,
+        "position": [
+          -0.2344,
+          1.7886,
+          7.555
+        ],
+        "quaternion": [
+          -0.038156,
+          -0.011579,
+          -0.000442,
+          0.999205
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 5.2,
+        "position": [
+          -0.179,
+          1.7766,
+          7.5388
+        ],
+        "quaternion": [
+          -0.037489,
+          -0.008515,
+          -0.000319,
+          0.999261
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 5.6,
+        "position": [
+          -0.1246,
+          1.7571,
+          7.5225
+        ],
+        "quaternion": [
+          -0.036347,
+          -0.005493,
+          -0.0002,
+          0.999324
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 6.0,
+        "position": [
+          -0.0712,
+          1.739,
+          7.5062
+        ],
+        "quaternion": [
+          -0.035285,
+          -0.002528,
+          -8.9e-05,
+          0.999374
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 6.4,
+        "position": [
+          -0.0188,
+          1.7302,
+          7.49
+        ],
+        "quaternion": [
+          -0.034804,
+          0.000393,
+          1.4e-05,
+          0.999394
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 6.8,
+        "position": [
+          0.0325,
+          1.7347,
+          7.4737
+        ],
+        "quaternion": [
+          -0.035159,
+          0.003256,
+          0.000115,
+          0.999376
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 7.2,
+        "position": [
+          0.0828,
+          1.7504,
+          7.4575
+        ],
+        "quaternion": [
+          -0.036222,
+          0.00606,
+          0.00022,
+          0.999325
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 7.6,
+        "position": [
+          0.1319,
+          1.7704,
+          7.4413
+        ],
+        "quaternion": [
+          -0.03756,
+          0.008805,
+          0.000331,
+          0.999256
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 8.0,
+        "position": [
+          0.18,
+          1.7858,
+          7.425
+        ],
+        "quaternion": [
+          -0.03861,
+          0.011491,
+          0.000444,
+          0.999188
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 8.4,
+        "position": [
+          0.2269,
+          1.7897,
+          7.4087
+        ],
+        "quaternion": [
+          -0.038932,
+          0.01411,
+          0.00055,
+          0.999142
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 8.8,
+        "position": [
+          0.2728,
+          1.7804,
+          7.3925
+        ],
+        "quaternion": [
+          -0.038412,
+          0.016683,
+          0.000641,
+          0.999123
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 9.2,
+        "position": [
+          0.3175,
+          1.762,
+          7.3762
+        ],
+        "quaternion": [
+          -0.037309,
+          0.019188,
+          0.000717,
+          0.999119
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 9.6,
+        "position": [
+          0.3612,
+          1.7428,
+          7.36
+        ],
+        "quaternion": [
+          -0.036149,
+          0.021633,
+          0.000783,
+          0.999112
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 10.0,
+        "position": [
+          0.4038,
+          1.7312,
+          7.3438
+        ],
+        "quaternion": [
+          -0.035471,
+          0.024022,
+          0.000853,
+          0.999082
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 10.4,
+        "position": [
+          0.4454,
+          1.7324,
+          7.3275
+        ],
+        "quaternion": [
+          -0.035612,
+          0.026348,
+          0.000939,
+          0.999018
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 10.8,
+        "position": [
+          0.486,
+          1.7459,
+          7.3113
+        ],
+        "quaternion": [
+          -0.036544,
+          0.028618,
+          0.001047,
+          0.998922
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 11.2,
+        "position": [
+          0.5256,
+          1.7657,
+          7.295
+        ],
+        "quaternion": [
+          -0.037885,
+          0.030837,
+          0.00117,
+          0.998806
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 11.6,
+        "position": [
+          0.5644,
+          1.7829,
+          7.2787
+        ],
+        "quaternion": [
+          -0.039061,
+          0.033012,
+          0.001291,
+          0.998691
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 12.0,
+        "position": [
+          0.6023,
+          1.79,
+          7.2625
+        ],
+        "quaternion": [
+          -0.039588,
+          0.035131,
+          0.001393,
+          0.998597
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 12.4,
+        "position": [
+          0.6394,
+          1.7837,
+          7.2462
+        ],
+        "quaternion": [
+          -0.039249,
+          0.037206,
+          0.001462,
+          0.998535
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 12.8,
+        "position": [
+          0.6758,
+          1.7669,
+          7.23
+        ],
+        "quaternion": [
+          -0.038228,
+          0.039251,
+          0.001503,
+          0.998497
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 13.2,
+        "position": [
+          0.7115,
+          1.747,
+          7.2138
+        ],
+        "quaternion": [
+          -0.037,
+          0.041258,
+          0.001529,
+          0.998462
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 13.6,
+        "position": [
+          0.7467,
+          1.7329,
+          7.1975
+        ],
+        "quaternion": [
+          -0.036146,
+          0.043232,
+          0.001565,
+          0.99841
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 14.0,
+        "position": [
+          0.7814,
+          1.7308,
+          7.1813
+        ],
+        "quaternion": [
+          -0.03607,
+          0.04518,
+          0.001632,
+          0.998326
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 14.4,
+        "position": [
+          0.8156,
+          1.7418,
+          7.165
+        ],
+        "quaternion": [
+          -0.03685,
+          0.047107,
+          0.001739,
+          0.998208
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      },
+      {
+        "time": 14.8,
+        "position": [
+          0.8495,
+          1.7608,
+          7.1487
+        ],
+        "quaternion": [
+          -0.038155,
+          0.049013,
+          0.001874,
+          0.998067
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 15.2,
+        "position": [
+          0.8832,
+          1.7795,
+          7.1325
+        ],
+        "quaternion": [
+          -0.039444,
+          0.050919,
+          0.002013,
+          0.997922
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 15.6,
+        "position": [
+          0.9166,
+          1.7895,
+          7.1162
+        ],
+        "quaternion": [
+          -0.040165,
+          0.052813,
+          0.002126,
+          0.997794
+        ],
+        "epistemic_state": "interpolated",
+        "pose_confidence": 0.94
+      },
+      {
+        "time": 16.0,
+        "position": [
+          0.95,
+          1.7864,
+          7.1
+        ],
+        "quaternion": [
+          -0.040027,
+          0.054708,
+          0.002195,
+          0.997697
+        ],
+        "epistemic_state": "observed",
+        "pose_confidence": 0.97
+      }
+    ]
+  },
+  "compiler_provenance": {
+    "pipeline_version": "v2w-compiler/0.1.0",
+    "models": [
+      {
+        "role": "segmentation",
+        "name": "SAM 2.1",
+        "version": "sam2.1_hiera_large"
+      },
+      {
+        "role": "monocular_depth",
+        "name": "Depth Anything V2",
+        "version": "metric-vitl"
+      },
+      {
+        "role": "camera_and_motion_3d",
+        "name": "MonST3R",
+        "version": "0.2"
+      },
+      {
+        "role": "point_tracking",
+        "name": "TAPNext++",
+        "version": "1.0"
+      },
+      {
+        "role": "reidentification_features",
+        "name": "DINOv2",
+        "version": "vitl14-reg"
+      }
+    ]
+  },
+  "entities": [
+    {
+      "id": "ground_001",
+      "name": "Courtyard Stone Slab",
+      "layer": "environment",
+      "category": "ground",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 18.0,
+        "height": 0.18,
+        "depth": 14.0
+      },
+      "material": {
+        "base_color": "#6d747e",
+        "roughness": 0.88,
+        "metalness": 0.04
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_ground",
+          "parameters": {
+            "width": 18.0,
+            "depth": 14.0,
+            "thickness": 0.18,
+            "tileGrid": 1.5
+          }
+        },
+        "point_cloud": {
+          "point_count": 900,
+          "sampling_seed": 1009,
+          "surface_noise_m": 0.012
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.97,
+        "primary_basis": "observed",
+        "observed_coverage": 0.782,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [],
+        "notes": "Gravity-aligned ground plane fit via RANSAC on metric depth cloud (y = 0.0m)."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            0.0,
+            -0.18,
+            0.5
+          ],
+          "quaternion": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.97,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wall_north_001",
+      "name": "North Gallery Facade",
+      "layer": "environment",
+      "category": "wall",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 16.5,
+        "height": 3.8,
+        "depth": 0.36
+      },
+      "material": {
+        "base_color": "#c8ced6",
+        "roughness": 0.78,
+        "metalness": 0.06
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_wall",
+          "parameters": {
+            "width": 16.5,
+            "height": 3.8,
+            "thickness": 0.36,
+            "windowBays": 4,
+            "sillHeight": 0.95
+          }
+        },
+        "point_cloud": {
+          "point_count": 760,
+          "sampling_seed": 1106,
+          "surface_noise_m": 0.016
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.94,
+        "primary_basis": "hybrid",
+        "observed_coverage": 0.7225,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [],
+        "notes": "Planar architectural facade with inferred 0.36m structural thickness."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            0.0,
+            0.0,
+            -4.6
+          ],
+          "quaternion": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.94,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wall_west_002",
+      "name": "West Colonnade Partition",
+      "layer": "environment",
+      "category": "wall",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 0.38,
+        "height": 3.4,
+        "depth": 6.4
+      },
+      "material": {
+        "base_color": "#b8c0cb",
+        "roughness": 0.8,
+        "metalness": 0.05
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_wall",
+          "parameters": {
+            "width": 0.38,
+            "height": 3.4,
+            "thickness": 6.4,
+            "windowBays": 0,
+            "sillHeight": 1.1
+          }
+        },
+        "point_cloud": {
+          "point_count": 480,
+          "sampling_seed": 1203,
+          "surface_noise_m": 0.018
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.91,
+        "primary_basis": "observed",
+        "observed_coverage": 0.663,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [],
+        "notes": "Side architectural partition anchoring western depth boundary."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            -6.8,
+            0.0,
+            -1.2
+          ],
+          "quaternion": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.91,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pillar_001",
+      "name": "Central Occluding Pier",
+      "layer": "environment",
+      "category": "pillar",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 1.32,
+        "height": 3.8,
+        "depth": 1.12
+      },
+      "material": {
+        "base_color": "#9ba4b0",
+        "roughness": 0.72,
+        "metalness": 0.08
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_pillar",
+          "parameters": {
+            "width": 1.32,
+            "height": 3.8,
+            "depth": 1.12,
+            "chamfer": 0.1,
+            "fluted": true
+          }
+        },
+        "point_cloud": {
+          "point_count": 520,
+          "sampling_seed": 1300,
+          "surface_noise_m": 0.015
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.96,
+        "primary_basis": "hybrid",
+        "observed_coverage": 0.544,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [
+          {
+            "id": "pillar_001_backface_01",
+            "time_range": [
+              0.0,
+              16.0
+            ],
+            "reason": "self_occlusion_backface",
+            "spatial_sigma_m": [
+              0.08,
+              0.08,
+              0.14
+            ],
+            "description": "Single-corridor camera trajectory observes ~64% of Central Occluding Pier; rear geometry completed via symmetry/procedural prior."
+          }
+        ],
+        "notes": "Foreground load-bearing pier at (0.0, 0.0, 1.55) causing full dynamic occlusion of person_001."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            0.0,
+            0.0,
+            1.55
+          ],
+          "quaternion": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pillar_002",
+      "name": "East Colonnade Column",
+      "layer": "environment",
+      "category": "pillar",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 0.86,
+        "height": 3.8,
+        "depth": 0.86
+      },
+      "material": {
+        "base_color": "#a3acb8",
+        "roughness": 0.74,
+        "metalness": 0.08
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_pillar",
+          "parameters": {
+            "width": 0.86,
+            "height": 3.8,
+            "depth": 0.86,
+            "chamfer": 0.16,
+            "fluted": false
+          }
+        },
+        "point_cloud": {
+          "point_count": 380,
+          "sampling_seed": 1397,
+          "surface_noise_m": 0.016
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.93,
+        "primary_basis": "hybrid",
+        "observed_coverage": 0.527,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [
+          {
+            "id": "pillar_002_backface_01",
+            "time_range": [
+              0.0,
+              16.0
+            ],
+            "reason": "self_occlusion_backface",
+            "spatial_sigma_m": [
+              0.08,
+              0.08,
+              0.14
+            ],
+            "description": "Single-corridor camera trajectory observes ~62% of East Colonnade Column; rear geometry completed via symmetry/procedural prior."
+          }
+        ],
+        "notes": "Secondary structural column on east walkway."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            4.35,
+            0.0,
+            0.85
+          ],
+          "quaternion": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.93,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "planter_001",
+      "name": "Architectural Stone Planter",
+      "layer": "environment",
+      "category": "planter",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 2.1,
+        "height": 0.58,
+        "depth": 2.1
+      },
+      "material": {
+        "base_color": "#7f8792",
+        "roughness": 0.84,
+        "metalness": 0.04
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_planter",
+          "parameters": {
+            "width": 2.1,
+            "height": 0.58,
+            "depth": 2.1,
+            "rimThickness": 0.14
+          }
+        },
+        "point_cloud": {
+          "point_count": 310,
+          "sampling_seed": 1494,
+          "surface_noise_m": 0.018
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.89,
+        "primary_basis": "procedural_inferred",
+        "observed_coverage": 0.629,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [],
+        "notes": "Parametric stone basin supporting tree_001."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            4.6,
+            0.0,
+            -2.55
+          ],
+          "quaternion": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.89,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tree_001",
+      "name": "Courtyard Olive Tree",
+      "layer": "environment",
+      "category": "tree",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 2.56,
+        "height": 3.35,
+        "depth": 2.56
+      },
+      "material": {
+        "base_color": "#4f7c56",
+        "roughness": 0.86,
+        "metalness": 0.02
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_tree",
+          "parameters": {
+            "height": 3.35,
+            "canopyRadius": 1.28,
+            "trunkRadius": 0.16,
+            "branchCount": 5,
+            "foliageClusters": 7
+          }
+        },
+        "point_cloud": {
+          "point_count": 680,
+          "sampling_seed": 1591,
+          "surface_noise_m": 0.045
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.76,
+        "primary_basis": "hybrid",
+        "observed_coverage": 0.493,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [
+          {
+            "id": "tree_001_backface_01",
+            "time_range": [
+              0.0,
+              16.0
+            ],
+            "reason": "self_occlusion_backface",
+            "spatial_sigma_m": [
+              0.08,
+              0.08,
+              0.14
+            ],
+            "description": "Single-corridor camera trajectory observes ~57% of Courtyard Olive Tree; rear geometry completed via symmetry/procedural prior."
+          }
+        ],
+        "notes": "Trunk fit procedurally; irregular canopy approximated as multi-lobe low-poly clusters with higher depth variance."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            4.6,
+            0.52,
+            -2.55
+          ],
+          "quaternion": [
+            0.0,
+            0.198669,
+            0.0,
+            0.980067
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.76,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "table_001",
+      "name": "Patio Teak Table",
+      "layer": "objects",
+      "category": "table",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 1.65,
+        "height": 0.76,
+        "depth": 0.92
+      },
+      "material": {
+        "base_color": "#b07d52",
+        "roughness": 0.62,
+        "metalness": 0.08
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_table",
+          "parameters": {
+            "width": 1.65,
+            "height": 0.76,
+            "depth": 0.92,
+            "topThickness": 0.06,
+            "legInset": 0.1
+          }
+        },
+        "point_cloud": {
+          "point_count": 340,
+          "sampling_seed": 1688,
+          "surface_noise_m": 0.014
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.91,
+        "primary_basis": "procedural_inferred",
+        "observed_coverage": 0.697,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [],
+        "notes": "Parameterized table inferred from horizontal slab + 4 vertical support clusters."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            -3.35,
+            0.0,
+            -1.55
+          ],
+          "quaternion": [
+            0.0,
+            0.069943,
+            0.0,
+            0.997551
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.91,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chair_001",
+      "name": "Patio Chair West",
+      "layer": "objects",
+      "category": "chair",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 0.54,
+        "height": 0.88,
+        "depth": 0.54
+      },
+      "material": {
+        "base_color": "#3f6a8a",
+        "roughness": 0.58,
+        "metalness": 0.14
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_chair",
+          "parameters": {
+            "width": 0.54,
+            "height": 0.88,
+            "depth": 0.54,
+            "seatHeight": 0.45,
+            "legThickness": 0.045,
+            "backrestTilt": 0.08
+          }
+        },
+        "point_cloud": {
+          "point_count": 240,
+          "sampling_seed": 1785,
+          "surface_noise_m": 0.015
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.88,
+        "primary_basis": "procedural_inferred",
+        "observed_coverage": 0.68,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [],
+        "notes": "Category-specific procedural chair parameterized from segmented point cluster."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            -4.42,
+            0.0,
+            -1.68
+          ],
+          "quaternion": [
+            0.0,
+            0.744643,
+            0.0,
+            0.667463
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.88,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chair_002",
+      "name": "Patio Chair East",
+      "layer": "objects",
+      "category": "chair",
+      "parent_id": null,
+      "is_static": true,
+      "bounds": {
+        "width": 0.54,
+        "height": 0.88,
+        "depth": 0.54
+      },
+      "material": {
+        "base_color": "#3f6a8a",
+        "roughness": 0.58,
+        "metalness": 0.14
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_chair",
+          "parameters": {
+            "width": 0.54,
+            "height": 0.88,
+            "depth": 0.54,
+            "seatHeight": 0.45,
+            "legThickness": 0.045,
+            "backrestTilt": 0.08
+          }
+        },
+        "point_cloud": {
+          "point_count": 240,
+          "sampling_seed": 1882,
+          "surface_noise_m": 0.018
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.83,
+        "primary_basis": "procedural_inferred",
+        "observed_coverage": 0.5185,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [
+          {
+            "id": "chair_002_backface_01",
+            "time_range": [
+              0.0,
+              16.0
+            ],
+            "reason": "self_occlusion_backface",
+            "spatial_sigma_m": [
+              0.08,
+              0.08,
+              0.14
+            ],
+            "description": "Single-corridor camera trajectory observes ~61% of Patio Chair East; rear geometry completed via symmetry/procedural prior."
+          }
+        ],
+        "notes": "Partially occluded by table_001; lower legs inferred via category symmetry prior."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            -2.28,
+            0.0,
+            -1.42
+          ],
+          "quaternion": [
+            0.0,
+            -0.66687,
+            0.0,
+            0.745174
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.83,
+          "position_sigma_m": [
+            0.02,
+            0.01,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "id": "person_001",
+      "name": "Pedestrian Subject A (Primary)",
+      "layer": "objects",
+      "category": "humanoid",
+      "parent_id": null,
+      "is_static": false,
+      "bounds": {
+        "width": 0.52,
+        "height": 1.76,
+        "depth": 0.36
+      },
+      "material": {
+        "base_color": "#e06d44",
+        "roughness": 0.52,
+        "metalness": 0.06
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_humanoid",
+          "parameters": {
+            "height": 1.76,
+            "shoulderWidth": 0.46,
+            "torsoDepth": 0.24,
+            "strideScale": 1.0
+          }
+        },
+        "point_cloud": {
+          "point_count": 460,
+          "sampling_seed": 1979,
+          "surface_noise_m": 0.022
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.8225,
+        "primary_basis": "hybrid",
+        "observed_coverage": 0.6088,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            6.4
+          ],
+          [
+            9.6,
+            15.2
+          ]
+        ],
+        "uncertainty_regions": [
+          {
+            "id": "person_001_occ_01",
+            "time_range": [
+              6.4,
+              9.6
+            ],
+            "reason": "full_occlusion",
+            "spatial_sigma_m": [
+              0.652,
+              0.08,
+              0.536
+            ],
+            "description": "Pedestrian Subject A (Primary) loses direct visual contact for 3.2s behind foreground structure; re-associated at t=9.6s via DINOv2 + TAPNext++."
+          },
+          {
+            "id": "person_001_post_frustum",
+            "time_range": [
+              15.2,
+              16.0
+            ],
+            "reason": "out_of_frustum",
+            "spatial_sigma_m": [
+              0.95,
+              0.1,
+              0.95
+            ],
+            "description": "Pedestrian Subject A (Primary) exits camera frustum after t=15.2s; subsequent trajectory unobserved."
+          },
+          {
+            "id": "person_001_partial_03",
+            "time_range": [
+              6.4,
+              6.8
+            ],
+            "reason": "partial_occlusion",
+            "spatial_sigma_m": [
+              0.162,
+              0.05,
+              0.162
+            ],
+            "description": "Partial occlusion / depth grazing on Pedestrian Subject A (Primary) (visible=40%)."
+          },
+          {
+            "id": "person_001_partial_04",
+            "time_range": [
+              15.2,
+              15.6
+            ],
+            "reason": "partial_occlusion",
+            "spatial_sigma_m": [
+              0.162,
+              0.05,
+              0.162
+            ],
+            "description": "Partial occlusion / depth grazing on Pedestrian Subject A (Primary) (visible=40%)."
+          }
+        ],
+        "notes": "Walks west-to-east across atrium; undergoes full foreground occlusion behind pillar_001 before DINOv2 + TAPNext++ re-identification."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            -4.8,
+            0.0,
+            -0.35
+          ],
+          "quaternion": [
+            0.0,
+            0.676866,
+            0.0,
+            0.736106
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.6021,
+            "head_yaw": 0.0
+          }
+        },
+        {
+          "time": 0.4,
+          "position": [
+            -4.56,
+            0.0,
+            -0.3299
+          ],
+          "quaternion": [
+            0.0,
+            0.677058,
+            0.0,
+            0.735929
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 1.36,
+            "walk_speed": 0.6021,
+            "head_yaw": 0.0564
+          }
+        },
+        {
+          "time": 0.8,
+          "position": [
+            -4.32,
+            0.0,
+            -0.31
+          ],
+          "quaternion": [
+            0.0,
+            0.677633,
+            0.0,
+            0.735401
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 2.72,
+            "walk_speed": 0.602,
+            "head_yaw": 0.1055
+          }
+        },
+        {
+          "time": 1.2,
+          "position": [
+            -4.08,
+            0.0,
+            -0.2907
+          ],
+          "quaternion": [
+            0.0,
+            0.678581,
+            0.0,
+            0.734525
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 4.08,
+            "walk_speed": 0.6019,
+            "head_yaw": 0.1411
+          }
+        },
+        {
+          "time": 1.6,
+          "position": [
+            -3.84,
+            0.0,
+            -0.272
+          ],
+          "quaternion": [
+            0.0,
+            0.679892,
+            0.0,
+            0.733312
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 5.44,
+            "walk_speed": 0.6017,
+            "head_yaw": 0.1586
+          }
+        },
+        {
+          "time": 2.0,
+          "position": [
+            -3.6,
+            0.0,
+            -0.2544
+          ],
+          "quaternion": [
+            0.0,
+            0.681546,
+            0.0,
+            0.731775
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 6.8,
+            "walk_speed": 0.6015,
+            "head_yaw": 0.1558
+          }
+        },
+        {
+          "time": 2.4,
+          "position": [
+            -3.36,
+            0.0,
+            -0.2379
+          ],
+          "quaternion": [
+            0.0,
+            0.683522,
+            0.0,
+            0.72993
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 8.16,
+            "walk_speed": 0.6013,
+            "head_yaw": 0.133
+          }
+        },
+        {
+          "time": 2.8,
+          "position": [
+            -3.12,
+            0.0,
+            -0.2229
+          ],
+          "quaternion": [
+            0.0,
+            0.685793,
+            0.0,
+            0.727796
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 9.52,
+            "walk_speed": 0.6011,
+            "head_yaw": 0.0932
+          }
+        },
+        {
+          "time": 3.2,
+          "position": [
+            -2.88,
+            0.0,
+            -0.2094
+          ],
+          "quaternion": [
+            0.0,
+            0.688329,
+            0.0,
+            0.725398
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 10.88,
+            "walk_speed": 0.6008,
+            "head_yaw": 0.0414
+          }
+        },
+        {
+          "time": 3.6,
+          "position": [
+            -2.64,
+            0.0,
+            -0.1978
+          ],
+          "quaternion": [
+            0.0,
+            0.691096,
+            0.0,
+            0.722763
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 12.24,
+            "walk_speed": 0.6006,
+            "head_yaw": -0.0157
+          }
+        },
+        {
+          "time": 4.0,
+          "position": [
+            -2.4,
+            0.0,
+            -0.188
+          ],
+          "quaternion": [
+            0.0,
+            0.694056,
+            0.0,
+            0.719921
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 13.6,
+            "walk_speed": 0.6004,
+            "head_yaw": -0.0708
+          }
+        },
+        {
+          "time": 4.4,
+          "position": [
+            -2.16,
+            0.0,
+            -0.1802
+          ],
+          "quaternion": [
+            0.0,
+            0.69717,
+            0.0,
+            0.716905
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 14.96,
+            "walk_speed": 0.6002,
+            "head_yaw": -0.1168
+          }
+        },
+        {
+          "time": 4.8,
+          "position": [
+            -1.92,
+            0.0,
+            -0.1746
+          ],
+          "quaternion": [
+            0.0,
+            0.700398,
+            0.0,
+            0.713752
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 16.32,
+            "walk_speed": 0.6001,
+            "head_yaw": -0.1478
+          }
+        },
+        {
+          "time": 5.2,
+          "position": [
+            -1.68,
+            0.0,
+            -0.1712
+          ],
+          "quaternion": [
+            0.0,
+            0.703697,
+            0.0,
+            0.7105
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 17.68,
+            "walk_speed": 0.6,
+            "head_yaw": -0.1599
+          }
+        },
+        {
+          "time": 5.6,
+          "position": [
+            -1.44,
+            0.0,
+            -0.17
+          ],
+          "quaternion": [
+            0.0,
+            0.707024,
+            0.0,
+            0.70719
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 19.04,
+            "walk_speed": 0.6,
+            "head_yaw": -0.1515
+          }
+        },
+        {
+          "time": 6.0,
+          "position": [
+            -1.2,
+            0.0,
+            -0.1711
+          ],
+          "quaternion": [
+            0.0,
+            0.710336,
+            0.0,
+            0.703863
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 20.4,
+            "walk_speed": 0.6,
+            "head_yaw": -0.1236
+          }
+        },
+        {
+          "time": 6.4,
+          "position": [
+            -0.96,
+            0.0,
+            -0.1744
+          ],
+          "quaternion": [
+            0.0,
+            0.713592,
+            0.0,
+            0.700562
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.824,
+          "position_sigma_m": [
+            0.162,
+            0.02,
+            0.162
+          ],
+          "articulation": {
+            "stride_phase": 21.76,
+            "walk_speed": 0.6001,
+            "head_yaw": -0.0799
+          }
+        },
+        {
+          "time": 6.8,
+          "position": [
+            -0.72,
+            0.0,
+            -0.1865
+          ],
+          "quaternion": [
+            0.0,
+            0.71608,
+            0.0,
+            0.698018
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.6005,
+          "position_sigma_m": [
+            0.3696,
+            0.0662,
+            0.3285
+          ],
+          "articulation": {
+            "head_yaw": -0.0558,
+            "stride_phase": 23.12,
+            "walk_speed": 0.6003
+          }
+        },
+        {
+          "time": 7.2,
+          "position": [
+            -0.48,
+            0.0,
+            -0.1986
+          ],
+          "quaternion": [
+            0.0,
+            0.718559,
+            0.0,
+            0.695466
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.4408,
+          "position_sigma_m": [
+            0.5765,
+            0.085,
+            0.506
+          ],
+          "articulation": {
+            "head_yaw": -0.0316,
+            "stride_phase": 24.48,
+            "walk_speed": 0.6005
+          }
+        },
+        {
+          "time": 7.6,
+          "position": [
+            -0.24,
+            0.0,
+            -0.2107
+          ],
+          "quaternion": [
+            0.0,
+            0.72103,
+            0.0,
+            0.692904
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.3451,
+          "position_sigma_m": [
+            0.7006,
+            0.0963,
+            0.6125
+          ],
+          "articulation": {
+            "head_yaw": -0.0075,
+            "stride_phase": 25.84,
+            "walk_speed": 0.6007
+          }
+        },
+        {
+          "time": 8.0,
+          "position": [
+            0.0,
+            0.0,
+            -0.2228
+          ],
+          "quaternion": [
+            0.0,
+            0.723491,
+            0.0,
+            0.690334
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.3131,
+          "position_sigma_m": [
+            0.742,
+            0.1,
+            0.648
+          ],
+          "articulation": {
+            "head_yaw": 0.0166,
+            "stride_phase": 27.2,
+            "walk_speed": 0.6009
+          }
+        },
+        {
+          "time": 8.4,
+          "position": [
+            0.24,
+            0.0,
+            -0.2348
+          ],
+          "quaternion": [
+            0.0,
+            0.725943,
+            0.0,
+            0.687755
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.3451,
+          "position_sigma_m": [
+            0.7006,
+            0.0963,
+            0.6125
+          ],
+          "articulation": {
+            "head_yaw": 0.0407,
+            "stride_phase": 28.56,
+            "walk_speed": 0.6011
+          }
+        },
+        {
+          "time": 8.8,
+          "position": [
+            0.48,
+            0.0,
+            -0.2469
+          ],
+          "quaternion": [
+            0.0,
+            0.728386,
+            0.0,
+            0.685167
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.4408,
+          "position_sigma_m": [
+            0.5765,
+            0.085,
+            0.506
+          ],
+          "articulation": {
+            "head_yaw": 0.0649,
+            "stride_phase": 29.92,
+            "walk_speed": 0.6013
+          }
+        },
+        {
+          "time": 9.2,
+          "position": [
+            0.72,
+            0.0,
+            -0.259
+          ],
+          "quaternion": [
+            0.0,
+            0.730819,
+            0.0,
+            0.682571
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.6005,
+          "position_sigma_m": [
+            0.3696,
+            0.0663,
+            0.3285
+          ],
+          "articulation": {
+            "head_yaw": 0.089,
+            "stride_phase": 31.28,
+            "walk_speed": 0.6015
+          }
+        },
+        {
+          "time": 9.6,
+          "position": [
+            0.96,
+            0.0,
+            -0.2711
+          ],
+          "quaternion": [
+            0.0,
+            0.733243,
+            0.0,
+            0.679966
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.866,
+          "position_sigma_m": [
+            0.118,
+            0.02,
+            0.118
+          ],
+          "articulation": {
+            "stride_phase": 32.64,
+            "walk_speed": 0.6017,
+            "head_yaw": 0.1131
+          }
+        },
+        {
+          "time": 10.0,
+          "position": [
+            1.2,
+            0.0,
+            -0.2897
+          ],
+          "quaternion": [
+            0.0,
+            0.734473,
+            0.0,
+            0.678638
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 34.0,
+            "walk_speed": 0.6019,
+            "head_yaw": 0.0659
+          }
+        },
+        {
+          "time": 10.4,
+          "position": [
+            1.44,
+            0.0,
+            -0.309
+          ],
+          "quaternion": [
+            0.0,
+            0.735365,
+            0.0,
+            0.677671
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 35.36,
+            "walk_speed": 0.602,
+            "head_yaw": 0.0104
+          }
+        },
+        {
+          "time": 10.8,
+          "position": [
+            1.68,
+            0.0,
+            -0.3289
+          ],
+          "quaternion": [
+            0.0,
+            0.735911,
+            0.0,
+            0.677078
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 36.72,
+            "walk_speed": 0.6021,
+            "head_yaw": -0.0466
+          }
+        },
+        {
+          "time": 11.2,
+          "position": [
+            1.92,
+            0.0,
+            -0.349
+          ],
+          "quaternion": [
+            0.0,
+            0.736106,
+            0.0,
+            0.676866
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 38.08,
+            "walk_speed": 0.6021,
+            "head_yaw": -0.0975
+          }
+        },
+        {
+          "time": 11.6,
+          "position": [
+            2.16,
+            0.0,
+            -0.3691
+          ],
+          "quaternion": [
+            0.0,
+            0.735947,
+            0.0,
+            0.677039
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 39.44,
+            "walk_speed": 0.6021,
+            "head_yaw": -0.1359
+          }
+        },
+        {
+          "time": 12.0,
+          "position": [
+            2.4,
+            0.0,
+            -0.389
+          ],
+          "quaternion": [
+            0.0,
+            0.735435,
+            0.0,
+            0.677595
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 40.8,
+            "walk_speed": 0.602,
+            "head_yaw": -0.1569
+          }
+        },
+        {
+          "time": 12.4,
+          "position": [
+            2.64,
+            0.0,
+            -0.4084
+          ],
+          "quaternion": [
+            0.0,
+            0.734577,
+            0.0,
+            0.678525
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 42.16,
+            "walk_speed": 0.6019,
+            "head_yaw": -0.1578
+          }
+        },
+        {
+          "time": 12.8,
+          "position": [
+            2.88,
+            0.0,
+            -0.4271
+          ],
+          "quaternion": [
+            0.0,
+            0.733381,
+            0.0,
+            0.679818
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 43.52,
+            "walk_speed": 0.6017,
+            "head_yaw": -0.1385
+          }
+        },
+        {
+          "time": 13.2,
+          "position": [
+            3.12,
+            0.0,
+            -0.4448
+          ],
+          "quaternion": [
+            0.0,
+            0.731859,
+            0.0,
+            0.681456
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 44.88,
+            "walk_speed": 0.6015,
+            "head_yaw": -0.1014
+          }
+        },
+        {
+          "time": 13.6,
+          "position": [
+            3.36,
+            0.0,
+            -0.4613
+          ],
+          "quaternion": [
+            0.0,
+            0.730029,
+            0.0,
+            0.683416
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 46.24,
+            "walk_speed": 0.6013,
+            "head_yaw": -0.0513
+          }
+        },
+        {
+          "time": 14.0,
+          "position": [
+            3.6,
+            0.0,
+            -0.4764
+          ],
+          "quaternion": [
+            0.0,
+            0.727909,
+            0.0,
+            0.685673
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 47.6,
+            "walk_speed": 0.6011,
+            "head_yaw": 0.0054
+          }
+        },
+        {
+          "time": 14.4,
+          "position": [
+            3.84,
+            0.0,
+            -0.4899
+          ],
+          "quaternion": [
+            0.0,
+            0.725524,
+            0.0,
+            0.688197
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.95,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 48.96,
+            "walk_speed": 0.6008,
+            "head_yaw": 0.0614
+          }
+        },
+        {
+          "time": 14.8,
+          "position": [
+            4.08,
+            0.0,
+            -0.5017
+          ],
+          "quaternion": [
+            0.0,
+            0.7229,
+            0.0,
+            0.690953
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.908,
+          "position_sigma_m": [
+            0.074,
+            0.02,
+            0.074
+          ],
+          "articulation": {
+            "stride_phase": 50.32,
+            "walk_speed": 0.6006,
+            "head_yaw": 0.1095
+          }
+        },
+        {
+          "time": 15.2,
+          "position": [
+            4.32,
+            0.0,
+            -0.5116
+          ],
+          "quaternion": [
+            0.0,
+            0.720067,
+            0.0,
+            0.693904
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.824,
+          "position_sigma_m": [
+            0.162,
+            0.02,
+            0.162
+          ],
+          "articulation": {
+            "stride_phase": 51.68,
+            "walk_speed": 0.6004,
+            "head_yaw": 0.1436
+          }
+        },
+        {
+          "time": 15.6,
+          "position": [
+            4.56,
+            0.0,
+            -0.5215
+          ],
+          "quaternion": [
+            0.0,
+            0.720067,
+            0.0,
+            0.693904
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.332,
+          "position_sigma_m": [
+            0.388,
+            0.08,
+            0.388
+          ],
+          "articulation": {
+            "stride_phase": 51.68,
+            "walk_speed": 0.6004,
+            "head_yaw": 0.1436
+          }
+        },
+        {
+          "time": 16.0,
+          "position": [
+            4.8,
+            0.0,
+            -0.5314
+          ],
+          "quaternion": [
+            0.0,
+            0.720067,
+            0.0,
+            0.693904
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.284,
+          "position_sigma_m": [
+            0.556,
+            0.08,
+            0.556
+          ],
+          "articulation": {
+            "stride_phase": 51.68,
+            "walk_speed": 0.6004,
+            "head_yaw": 0.1436
+          }
+        }
+      ]
+    },
+    {
+      "id": "person_002",
+      "name": "Pedestrian Subject B (Colonnade)",
+      "layer": "objects",
+      "category": "humanoid",
+      "parent_id": null,
+      "is_static": false,
+      "bounds": {
+        "width": 0.48,
+        "height": 1.7,
+        "depth": 0.34
+      },
+      "material": {
+        "base_color": "#2a9d8f",
+        "roughness": 0.54,
+        "metalness": 0.06
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_humanoid",
+          "parameters": {
+            "height": 1.7,
+            "shoulderWidth": 0.43,
+            "torsoDepth": 0.23,
+            "strideScale": 0.9
+          }
+        },
+        "point_cloud": {
+          "point_count": 420,
+          "sampling_seed": 2076,
+          "surface_noise_m": 0.024
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.8099,
+        "primary_basis": "hybrid",
+        "observed_coverage": 0.6088,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            6.4
+          ],
+          [
+            10.4,
+            16.0
+          ]
+        ],
+        "uncertainty_regions": [
+          {
+            "id": "person_002_occ_01",
+            "time_range": [
+              6.4,
+              10.4
+            ],
+            "reason": "full_occlusion",
+            "spatial_sigma_m": [
+              0.78,
+              0.08,
+              0.64
+            ],
+            "description": "Pedestrian Subject B (Colonnade) loses direct visual contact for 4.0s behind foreground structure; re-associated at t=10.4s via DINOv2 + TAPNext++."
+          },
+          {
+            "id": "person_002_partial_02",
+            "time_range": [
+              10.4,
+              10.8
+            ],
+            "reason": "partial_occlusion",
+            "spatial_sigma_m": [
+              0.162,
+              0.05,
+              0.162
+            ],
+            "description": "Partial occlusion / depth grazing on Pedestrian Subject B (Colonnade) (visible=40%)."
+          }
+        ],
+        "notes": "Departs seating zone at t=3.6s toward east colonnade; experiences brief partial occlusion near pillar_002."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            -3.15,
+            0.0,
+            -2.42
+          ],
+          "quaternion": [
+            0.0,
+            0.124675,
+            0.0,
+            0.992198
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.0,
+            "head_yaw": -0.14
+          }
+        },
+        {
+          "time": 0.4,
+          "position": [
+            -3.15,
+            0.0,
+            -2.42
+          ],
+          "quaternion": [
+            0.0,
+            0.124675,
+            0.0,
+            0.992198
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.0,
+            "head_yaw": -0.1345
+          }
+        },
+        {
+          "time": 0.8,
+          "position": [
+            -3.15,
+            0.0,
+            -2.42
+          ],
+          "quaternion": [
+            0.0,
+            0.124675,
+            0.0,
+            0.992198
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.0,
+            "head_yaw": -0.1186
+          }
+        },
+        {
+          "time": 1.2,
+          "position": [
+            -3.15,
+            0.0,
+            -2.42
+          ],
+          "quaternion": [
+            0.0,
+            0.124675,
+            0.0,
+            0.992198
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.0,
+            "head_yaw": -0.0934
+          }
+        },
+        {
+          "time": 1.6,
+          "position": [
+            -3.15,
+            0.0,
+            -2.42
+          ],
+          "quaternion": [
+            0.0,
+            0.124675,
+            0.0,
+            0.992198
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.0,
+            "head_yaw": -0.061
+          }
+        },
+        {
+          "time": 2.0,
+          "position": [
+            -3.15,
+            0.0,
+            -2.42
+          ],
+          "quaternion": [
+            0.0,
+            0.124675,
+            0.0,
+            0.992198
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.0,
+            "head_yaw": -0.0238
+          }
+        },
+        {
+          "time": 2.4,
+          "position": [
+            -3.15,
+            0.0,
+            -2.42
+          ],
+          "quaternion": [
+            0.0,
+            0.124675,
+            0.0,
+            0.992198
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.0,
+            "head_yaw": 0.0153
+          }
+        },
+        {
+          "time": 2.8,
+          "position": [
+            -3.15,
+            0.0,
+            -2.42
+          ],
+          "quaternion": [
+            0.0,
+            0.124675,
+            0.0,
+            0.992198
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.0,
+            "head_yaw": 0.0531
+          }
+        },
+        {
+          "time": 3.2,
+          "position": [
+            -3.15,
+            0.0,
+            -2.42
+          ],
+          "quaternion": [
+            0.0,
+            0.124675,
+            0.0,
+            0.992198
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 0.0,
+            "walk_speed": 0.0,
+            "head_yaw": 0.0869
+          }
+        },
+        {
+          "time": 3.6,
+          "position": [
+            -2.926,
+            0.0,
+            -2.384
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 1.24,
+            "walk_speed": 0.56,
+            "head_yaw": 0.1138
+          }
+        },
+        {
+          "time": 4.0,
+          "position": [
+            -2.702,
+            0.0,
+            -2.348
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 2.48,
+            "walk_speed": 0.56,
+            "head_yaw": 0.1319
+          }
+        },
+        {
+          "time": 4.4,
+          "position": [
+            -2.478,
+            0.0,
+            -2.312
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 3.72,
+            "walk_speed": 0.56,
+            "head_yaw": 0.1397
+          }
+        },
+        {
+          "time": 4.8,
+          "position": [
+            -2.254,
+            0.0,
+            -2.276
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 4.96,
+            "walk_speed": 0.56,
+            "head_yaw": 0.1367
+          }
+        },
+        {
+          "time": 5.2,
+          "position": [
+            -2.03,
+            0.0,
+            -2.24
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 6.2,
+            "walk_speed": 0.56,
+            "head_yaw": 0.123
+          }
+        },
+        {
+          "time": 5.6,
+          "position": [
+            -1.806,
+            0.0,
+            -2.204
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 7.44,
+            "walk_speed": 0.56,
+            "head_yaw": 0.0997
+          }
+        },
+        {
+          "time": 6.0,
+          "position": [
+            -1.582,
+            0.0,
+            -2.168
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 8.68,
+            "walk_speed": 0.56,
+            "head_yaw": 0.0686
+          }
+        },
+        {
+          "time": 6.4,
+          "position": [
+            -1.358,
+            0.0,
+            -2.132
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.88,
+          "position_sigma_m": [
+            0.074,
+            0.02,
+            0.074
+          ],
+          "articulation": {
+            "stride_phase": 9.92,
+            "walk_speed": 0.56,
+            "head_yaw": 0.0322
+          }
+        },
+        {
+          "time": 6.8,
+          "position": [
+            -1.134,
+            0.0,
+            -2.096
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.6214,
+          "position_sigma_m": [
+            0.3644,
+            0.0616,
+            0.3248
+          ],
+          "articulation": {
+            "head_yaw": 0.0214,
+            "stride_phase": 11.16,
+            "walk_speed": 0.56
+          }
+        },
+        {
+          "time": 7.2,
+          "position": [
+            -0.91,
+            0.0,
+            -2.06
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.4826,
+          "position_sigma_m": [
+            0.5856,
+            0.0784,
+            0.5152
+          ],
+          "articulation": {
+            "head_yaw": 0.0106,
+            "stride_phase": 12.4,
+            "walk_speed": 0.56
+          }
+        },
+        {
+          "time": 7.6,
+          "position": [
+            -0.686,
+            0.0,
+            -2.024
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.3834,
+          "position_sigma_m": [
+            0.7436,
+            0.0904,
+            0.6512
+          ],
+          "articulation": {
+            "head_yaw": -0.0003,
+            "stride_phase": 13.64,
+            "walk_speed": 0.56
+          }
+        },
+        {
+          "time": 8.0,
+          "position": [
+            -0.462,
+            0.0,
+            -1.988
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.3238,
+          "position_sigma_m": [
+            0.8384,
+            0.0976,
+            0.7328
+          ],
+          "articulation": {
+            "head_yaw": -0.0111,
+            "stride_phase": 14.88,
+            "walk_speed": 0.56
+          }
+        },
+        {
+          "time": 8.4,
+          "position": [
+            -0.238,
+            0.0,
+            -1.952
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.304,
+          "position_sigma_m": [
+            0.87,
+            0.1,
+            0.76
+          ],
+          "articulation": {
+            "head_yaw": -0.0219,
+            "stride_phase": 16.12,
+            "walk_speed": 0.56
+          }
+        },
+        {
+          "time": 8.8,
+          "position": [
+            -0.014,
+            0.0,
+            -1.916
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.3238,
+          "position_sigma_m": [
+            0.8384,
+            0.0976,
+            0.7328
+          ],
+          "articulation": {
+            "head_yaw": -0.0327,
+            "stride_phase": 17.36,
+            "walk_speed": 0.56
+          }
+        },
+        {
+          "time": 9.2,
+          "position": [
+            0.21,
+            0.0,
+            -1.88
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.3834,
+          "position_sigma_m": [
+            0.7436,
+            0.0904,
+            0.6512
+          ],
+          "articulation": {
+            "head_yaw": -0.0435,
+            "stride_phase": 18.6,
+            "walk_speed": 0.56
+          }
+        },
+        {
+          "time": 9.6,
+          "position": [
+            0.434,
+            0.0,
+            -1.844
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.4826,
+          "position_sigma_m": [
+            0.5856,
+            0.0784,
+            0.5152
+          ],
+          "articulation": {
+            "head_yaw": -0.0544,
+            "stride_phase": 19.84,
+            "walk_speed": 0.56
+          }
+        },
+        {
+          "time": 10.0,
+          "position": [
+            0.658,
+            0.0,
+            -1.808
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "occluded_inferred",
+          "confidence": 0.6214,
+          "position_sigma_m": [
+            0.3644,
+            0.0616,
+            0.3248
+          ],
+          "articulation": {
+            "head_yaw": -0.0652,
+            "stride_phase": 21.08,
+            "walk_speed": 0.56
+          }
+        },
+        {
+          "time": 10.4,
+          "position": [
+            0.882,
+            0.0,
+            -1.772
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.8,
+          "position_sigma_m": [
+            0.162,
+            0.02,
+            0.162
+          ],
+          "articulation": {
+            "stride_phase": 22.32,
+            "walk_speed": 0.56,
+            "head_yaw": -0.076
+          }
+        },
+        {
+          "time": 10.8,
+          "position": [
+            1.106,
+            0.0,
+            -1.736
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 23.56,
+            "walk_speed": 0.56,
+            "head_yaw": -0.0406
+          }
+        },
+        {
+          "time": 11.2,
+          "position": [
+            1.33,
+            0.0,
+            -1.7
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 24.8,
+            "walk_speed": 0.56,
+            "head_yaw": -0.002
+          }
+        },
+        {
+          "time": 11.6,
+          "position": [
+            1.554,
+            0.0,
+            -1.664
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 26.04,
+            "walk_speed": 0.56,
+            "head_yaw": 0.0368
+          }
+        },
+        {
+          "time": 12.0,
+          "position": [
+            1.778,
+            0.0,
+            -1.628
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 27.28,
+            "walk_speed": 0.56,
+            "head_yaw": 0.0727
+          }
+        },
+        {
+          "time": 12.4,
+          "position": [
+            2.002,
+            0.0,
+            -1.592
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 28.52,
+            "walk_speed": 0.56,
+            "head_yaw": 0.1029
+          }
+        },
+        {
+          "time": 12.8,
+          "position": [
+            2.226,
+            0.0,
+            -1.556
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 29.76,
+            "walk_speed": 0.56,
+            "head_yaw": 0.1251
+          }
+        },
+        {
+          "time": 13.2,
+          "position": [
+            2.45,
+            0.0,
+            -1.52
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 31.0,
+            "walk_speed": 0.56,
+            "head_yaw": 0.1376
+          }
+        },
+        {
+          "time": 13.6,
+          "position": [
+            2.674,
+            0.0,
+            -1.484
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 32.24,
+            "walk_speed": 0.56,
+            "head_yaw": 0.1394
+          }
+        },
+        {
+          "time": 14.0,
+          "position": [
+            2.898,
+            0.0,
+            -1.448
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 33.48,
+            "walk_speed": 0.56,
+            "head_yaw": 0.1303
+          }
+        },
+        {
+          "time": 14.4,
+          "position": [
+            3.122,
+            0.0,
+            -1.412
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 34.72,
+            "walk_speed": 0.56,
+            "head_yaw": 0.111
+          }
+        },
+        {
+          "time": 14.8,
+          "position": [
+            3.346,
+            0.0,
+            -1.376
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 35.96,
+            "walk_speed": 0.56,
+            "head_yaw": 0.0831
+          }
+        },
+        {
+          "time": 15.2,
+          "position": [
+            3.57,
+            0.0,
+            -1.34
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 37.2,
+            "walk_speed": 0.56,
+            "head_yaw": 0.0487
+          }
+        },
+        {
+          "time": 15.6,
+          "position": [
+            3.794,
+            0.0,
+            -1.304
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 38.44,
+            "walk_speed": 0.56,
+            "head_yaw": 0.0106
+          }
+        },
+        {
+          "time": 16.0,
+          "position": [
+            4.018,
+            0.0,
+            -1.268
+          ],
+          "quaternion": [
+            0.0,
+            0.648584,
+            0.0,
+            0.761143
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.92,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "stride_phase": 39.68,
+            "walk_speed": 0.56,
+            "head_yaw": -0.0284
+          }
+        }
+      ]
+    },
+    {
+      "id": "vehicle_001",
+      "name": "Autonomous Delivery Rover",
+      "layer": "objects",
+      "category": "vehicle",
+      "parent_id": null,
+      "is_static": false,
+      "bounds": {
+        "width": 0.92,
+        "height": 0.78,
+        "depth": 1.48
+      },
+      "material": {
+        "base_color": "#e9b44c",
+        "roughness": 0.38,
+        "metalness": 0.32
+      },
+      "representations": {
+        "preferred_lod": "L2",
+        "procedural": {
+          "generator": "procedural_vehicle",
+          "parameters": {
+            "width": 0.92,
+            "height": 0.78,
+            "length": 1.48,
+            "wheelRadius": 0.18,
+            "cabinRatio": 0.55
+          }
+        },
+        "point_cloud": {
+          "point_count": 510,
+          "sampling_seed": 2173,
+          "surface_noise_m": 0.016
+        },
+        "mesh_asset": {
+          "subdivision_level": 2,
+          "bevel_radius": 0.025
+        }
+      },
+      "evidence": {
+        "overall_confidence": 0.7432,
+        "primary_basis": "procedural_inferred",
+        "observed_coverage": 0.5707,
+        "source_models": [
+          "SAM 2.1",
+          "Depth Anything V2",
+          "MonST3R",
+          "TAPNext++"
+        ],
+        "observed_intervals": [
+          [
+            0.0,
+            11.6
+          ]
+        ],
+        "uncertainty_regions": [
+          {
+            "id": "vehicle_001_post_frustum",
+            "time_range": [
+              11.6,
+              16.0
+            ],
+            "reason": "out_of_frustum",
+            "spatial_sigma_m": [
+              0.95,
+              0.1,
+              0.95
+            ],
+            "description": "Autonomous Delivery Rover exits camera frustum after t=11.6s; subsequent trajectory unobserved."
+          }
+        ],
+        "notes": "Traverses foreground service lane east-to-west and exits left camera frustum around t=13.2s."
+      },
+      "transform_track": [
+        {
+          "time": 0.0,
+          "position": [
+            3.65,
+            0.0,
+            3.55
+          ],
+          "quaternion": [
+            0.0,
+            -0.682793,
+            0.0,
+            0.730612
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 0.0,
+            "steering_angle": 0.18
+          }
+        },
+        {
+          "time": 0.4,
+          "position": [
+            3.402,
+            0.0,
+            3.5667
+          ],
+          "quaternion": [
+            0.0,
+            -0.683034,
+            0.0,
+            0.730386
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 1.3778,
+            "steering_angle": 0.1782
+          }
+        },
+        {
+          "time": 0.8,
+          "position": [
+            3.154,
+            0.0,
+            3.5832
+          ],
+          "quaternion": [
+            0.0,
+            -0.683752,
+            0.0,
+            0.729714
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 2.7556,
+            "steering_angle": 0.173
+          }
+        },
+        {
+          "time": 1.2,
+          "position": [
+            2.906,
+            0.0,
+            3.5989
+          ],
+          "quaternion": [
+            0.0,
+            -0.684932,
+            0.0,
+            0.728607
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 4.1333,
+            "steering_angle": 0.1644
+          }
+        },
+        {
+          "time": 1.6,
+          "position": [
+            2.658,
+            0.0,
+            3.6137
+          ],
+          "quaternion": [
+            0.0,
+            -0.686549,
+            0.0,
+            0.727083
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 5.5111,
+            "steering_angle": 0.1525
+          }
+        },
+        {
+          "time": 2.0,
+          "position": [
+            2.41,
+            0.0,
+            3.6273
+          ],
+          "quaternion": [
+            0.0,
+            -0.68857,
+            0.0,
+            0.72517
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 6.8889,
+            "steering_angle": 0.1377
+          }
+        },
+        {
+          "time": 2.4,
+          "position": [
+            2.162,
+            0.0,
+            3.6394
+          ],
+          "quaternion": [
+            0.0,
+            -0.690953,
+            0.0,
+            0.7229
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 8.2667,
+            "steering_angle": 0.1201
+          }
+        },
+        {
+          "time": 2.8,
+          "position": [
+            1.914,
+            0.0,
+            3.6497
+          ],
+          "quaternion": [
+            0.0,
+            -0.693647,
+            0.0,
+            0.720315
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 9.6444,
+            "steering_angle": 0.1003
+          }
+        },
+        {
+          "time": 3.2,
+          "position": [
+            1.666,
+            0.0,
+            3.658
+          ],
+          "quaternion": [
+            0.0,
+            -0.696598,
+            0.0,
+            0.717461
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 11.0222,
+            "steering_angle": 0.0784
+          }
+        },
+        {
+          "time": 3.6,
+          "position": [
+            1.418,
+            0.0,
+            3.6643
+          ],
+          "quaternion": [
+            0.0,
+            -0.699746,
+            0.0,
+            0.714392
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 12.4,
+            "steering_angle": 0.055
+          }
+        },
+        {
+          "time": 4.0,
+          "position": [
+            1.17,
+            0.0,
+            3.6683
+          ],
+          "quaternion": [
+            0.0,
+            -0.703024,
+            0.0,
+            0.711166
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 13.7778,
+            "steering_angle": 0.0306
+          }
+        },
+        {
+          "time": 4.4,
+          "position": [
+            0.922,
+            0.0,
+            3.6699
+          ],
+          "quaternion": [
+            0.0,
+            -0.706369,
+            0.0,
+            0.707844
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 15.1556,
+            "steering_angle": 0.0055
+          }
+        },
+        {
+          "time": 4.8,
+          "position": [
+            0.674,
+            0.0,
+            3.6693
+          ],
+          "quaternion": [
+            0.0,
+            -0.709712,
+            0.0,
+            0.704492
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 16.5333,
+            "steering_angle": -0.0196
+          }
+        },
+        {
+          "time": 5.2,
+          "position": [
+            0.426,
+            0.0,
+            3.6663
+          ],
+          "quaternion": [
+            0.0,
+            -0.712988,
+            0.0,
+            0.701176
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 17.9111,
+            "steering_angle": -0.0444
+          }
+        },
+        {
+          "time": 5.6,
+          "position": [
+            0.178,
+            0.0,
+            3.661
+          ],
+          "quaternion": [
+            0.0,
+            -0.716134,
+            0.0,
+            0.697963
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 19.2889,
+            "steering_angle": -0.0683
+          }
+        },
+        {
+          "time": 6.0,
+          "position": [
+            -0.07,
+            0.0,
+            3.6536
+          ],
+          "quaternion": [
+            0.0,
+            -0.719089,
+            0.0,
+            0.694918
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 20.6667,
+            "steering_angle": -0.0909
+          }
+        },
+        {
+          "time": 6.4,
+          "position": [
+            -0.318,
+            0.0,
+            3.6441
+          ],
+          "quaternion": [
+            0.0,
+            -0.721799,
+            0.0,
+            0.692103
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 22.0444,
+            "steering_angle": -0.1117
+          }
+        },
+        {
+          "time": 6.8,
+          "position": [
+            -0.566,
+            0.0,
+            3.6328
+          ],
+          "quaternion": [
+            0.0,
+            -0.724213,
+            0.0,
+            0.689576
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 23.4222,
+            "steering_angle": -0.1303
+          }
+        },
+        {
+          "time": 7.2,
+          "position": [
+            -0.814,
+            0.0,
+            3.6199
+          ],
+          "quaternion": [
+            0.0,
+            -0.726288,
+            0.0,
+            0.687391
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 24.8,
+            "steering_angle": -0.1463
+          }
+        },
+        {
+          "time": 7.6,
+          "position": [
+            -1.062,
+            0.0,
+            3.6056
+          ],
+          "quaternion": [
+            0.0,
+            -0.727987,
+            0.0,
+            0.685591
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 26.1778,
+            "steering_angle": -0.1595
+          }
+        },
+        {
+          "time": 8.0,
+          "position": [
+            -1.31,
+            0.0,
+            3.5902
+          ],
+          "quaternion": [
+            0.0,
+            -0.72928,
+            0.0,
+            0.684215
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 27.5556,
+            "steering_angle": -0.1696
+          }
+        },
+        {
+          "time": 8.4,
+          "position": [
+            -1.558,
+            0.0,
+            3.574
+          ],
+          "quaternion": [
+            0.0,
+            -0.730145,
+            0.0,
+            0.683292
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 28.9333,
+            "steering_angle": -0.1764
+          }
+        },
+        {
+          "time": 8.8,
+          "position": [
+            -1.806,
+            0.0,
+            3.5574
+          ],
+          "quaternion": [
+            0.0,
+            -0.730568,
+            0.0,
+            0.68284
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 30.3111,
+            "steering_angle": -0.1797
+          }
+        },
+        {
+          "time": 9.2,
+          "position": [
+            -2.054,
+            0.0,
+            3.5406
+          ],
+          "quaternion": [
+            0.0,
+            -0.730541,
+            0.0,
+            0.682869
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 31.6889,
+            "steering_angle": -0.1794
+          }
+        },
+        {
+          "time": 9.6,
+          "position": [
+            -2.302,
+            0.0,
+            3.524
+          ],
+          "quaternion": [
+            0.0,
+            -0.730065,
+            0.0,
+            0.683378
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 33.0667,
+            "steering_angle": -0.1757
+          }
+        },
+        {
+          "time": 10.0,
+          "position": [
+            -2.55,
+            0.0,
+            3.5079
+          ],
+          "quaternion": [
+            0.0,
+            -0.729147,
+            0.0,
+            0.684357
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 34.4444,
+            "steering_angle": -0.1686
+          }
+        },
+        {
+          "time": 10.4,
+          "position": [
+            -2.798,
+            0.0,
+            3.4926
+          ],
+          "quaternion": [
+            0.0,
+            -0.727803,
+            0.0,
+            0.685786
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 35.8222,
+            "steering_angle": -0.1581
+          }
+        },
+        {
+          "time": 10.8,
+          "position": [
+            -3.046,
+            0.0,
+            3.4785
+          ],
+          "quaternion": [
+            0.0,
+            -0.726058,
+            0.0,
+            0.687634
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 37.2,
+            "steering_angle": -0.1445
+          }
+        },
+        {
+          "time": 11.2,
+          "position": [
+            -3.294,
+            0.0,
+            3.4657
+          ],
+          "quaternion": [
+            0.0,
+            -0.72394,
+            0.0,
+            0.689863
+          ],
+          "epistemic_state": "observed",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 38.5778,
+            "steering_angle": -0.1282
+          }
+        },
+        {
+          "time": 11.6,
+          "position": [
+            -3.542,
+            0.0,
+            3.4546
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "interpolated",
+          "confidence": 0.96,
+          "position_sigma_m": [
+            0.03,
+            0.02,
+            0.03
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 12.0,
+          "position": [
+            -3.79,
+            0.0,
+            3.4435
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.332,
+          "position_sigma_m": [
+            0.388,
+            0.08,
+            0.388
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 12.4,
+          "position": [
+            -4.038,
+            0.0,
+            3.4324
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.284,
+          "position_sigma_m": [
+            0.556,
+            0.08,
+            0.556
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 12.8,
+          "position": [
+            -4.286,
+            0.0,
+            3.4213
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.236,
+          "position_sigma_m": [
+            0.724,
+            0.08,
+            0.724
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 13.2,
+          "position": [
+            -4.534,
+            0.0,
+            3.4102
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.188,
+          "position_sigma_m": [
+            0.892,
+            0.08,
+            0.892
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 13.6,
+          "position": [
+            -4.782,
+            0.0,
+            3.3991
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.14,
+          "position_sigma_m": [
+            1.06,
+            0.08,
+            1.06
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 14.0,
+          "position": [
+            -5.03,
+            0.0,
+            3.388
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.092,
+          "position_sigma_m": [
+            1.228,
+            0.08,
+            1.228
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 14.4,
+          "position": [
+            -5.278,
+            0.0,
+            3.3769
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.08,
+          "position_sigma_m": [
+            1.396,
+            0.08,
+            1.396
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 14.8,
+          "position": [
+            -5.526,
+            0.0,
+            3.3658
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.08,
+          "position_sigma_m": [
+            1.564,
+            0.08,
+            1.564
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 15.2,
+          "position": [
+            -5.774,
+            0.0,
+            3.3547
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.08,
+          "position_sigma_m": [
+            1.6,
+            0.08,
+            1.6
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 15.6,
+          "position": [
+            -6.022,
+            0.0,
+            3.3436
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.08,
+          "position_sigma_m": [
+            1.6,
+            0.08,
+            1.6
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        },
+        {
+          "time": 16.0,
+          "position": [
+            -6.27,
+            0.0,
+            3.3325
+          ],
+          "quaternion": [
+            0.0,
+            -0.721488,
+            0.0,
+            0.692427
+          ],
+          "epistemic_state": "unobserved",
+          "confidence": 0.08,
+          "position_sigma_m": [
+            1.6,
+            0.08,
+            1.6
+          ],
+          "articulation": {
+            "wheel_spin": 39.9556,
+            "steering_angle": -0.1093
+          }
+        }
+      ]
+    }
+  ]
+}

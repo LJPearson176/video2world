@@ -1,0 +1,9 @@
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Copyrighted source footage and anything derived from it (generated locally via `npm run ingest`)
+public/media/
+public/scenes/lotr_they_stole_it.srm.json

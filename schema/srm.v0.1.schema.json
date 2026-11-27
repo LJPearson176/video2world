@@ -1,0 +1,428 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://v2w.local/schema/srm.v0.1.schema.json",
+  "title": "Scene Reconstruction Manifest (SRM v0.1)",
+  "description": "Canonical intermediate representation decoupling visual perception, spatial-temporal reconstruction, epistemic provenance, and 3D procedural rendering.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "scene_id",
+    "title",
+    "compiled_at",
+    "coordinate_system",
+    "source_media",
+    "camera",
+    "compiler_provenance",
+    "entities"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1.0"
+    },
+    "scene_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "compiled_at": {
+      "type": "string"
+    },
+    "coordinate_system": {
+      "type": "object",
+      "required": ["frame", "handedness", "up_axis", "unit", "gravity_aligned", "scale_source"],
+      "properties": {
+        "frame": { "type": "string", "const": "world_metric" },
+        "handedness": { "type": "string", "const": "right_handed" },
+        "up_axis": { "type": "string", "enum": ["Y", "Z"] },
+        "unit": { "type": "string", "const": "meter" },
+        "gravity_aligned": { "type": "boolean" },
+        "scale_source": {
+          "type": "string",
+          "enum": [
+            "metric_depth_prior",
+            "ground_plane_ransac",
+            "known_object_prior",
+            "multi_view_colmap",
+            "synthetic_ground_truth"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "source_media": {
+      "type": "object",
+      "required": ["duration", "fps", "resolution", "keyframes", "scene_cuts"],
+      "properties": {
+        "uri": { "type": "string" },
+        "depth_uri": { "type": "string" },
+        "masks_uri": { "type": "string" },
+        "duration": { "type": "number", "exclusiveMinimum": 0 },
+        "fps": { "type": "number", "exclusiveMinimum": 0 },
+        "resolution": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "keyframes": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 }
+        },
+        "scene_cuts": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "camera": {
+      "type": "object",
+      "required": ["id", "intrinsics", "trajectory"],
+      "properties": {
+        "id": { "type": "string" },
+        "intrinsics": {
+          "type": "object",
+          "required": ["fov_y_deg", "aspect", "near", "far"],
+          "properties": {
+            "fov_y_deg": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 180 },
+            "aspect": { "type": "number", "exclusiveMinimum": 0 },
+            "near": { "type": "number", "exclusiveMinimum": 0 },
+            "far": { "type": "number", "exclusiveMinimum": 0 },
+            "focal_px": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "principal_px": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false
+        },
+        "trajectory": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["time", "position", "quaternion", "epistemic_state", "pose_confidence"],
+            "properties": {
+              "time": { "type": "number", "minimum": 0 },
+              "position": { "$ref": "#/$defs/vec3" },
+              "quaternion": { "$ref": "#/$defs/quat" },
+              "epistemic_state": { "type": "string", "enum": ["observed", "interpolated"] },
+              "pose_confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "compiler_provenance": {
+      "type": "object",
+      "required": ["pipeline_version", "models"],
+      "properties": {
+        "pipeline_version": { "type": "string" },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["role", "name", "version"],
+            "properties": {
+              "role": { "type": "string" },
+              "name": { "type": "string" },
+              "version": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "entities": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entity" }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "quat": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "epistemic_state": {
+      "type": "string",
+      "enum": ["observed", "interpolated", "occluded_inferred", "unobserved"]
+    },
+    "entity": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "layer",
+        "category",
+        "parent_id",
+        "is_static",
+        "bounds",
+        "material",
+        "representations",
+        "evidence",
+        "transform_track"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "layer": { "type": "string", "enum": ["environment", "objects"] },
+        "category": {
+          "type": "string",
+          "enum": [
+            "ground",
+            "terrain",
+            "wall",
+            "cliff",
+            "pillar",
+            "building",
+            "boulder",
+            "chair",
+            "table",
+            "tree",
+            "planter",
+            "humanoid",
+            "vehicle",
+            "prop"
+          ]
+        },
+        "parent_id": { "type": ["string", "null"] },
+        "is_static": { "type": "boolean" },
+        "bounds": {
+          "type": "object",
+          "required": ["width", "height", "depth"],
+          "properties": {
+            "width": { "type": "number", "exclusiveMinimum": 0 },
+            "height": { "type": "number", "exclusiveMinimum": 0 },
+            "depth": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "material": {
+          "type": "object",
+          "required": ["base_color", "roughness", "metalness"],
+          "properties": {
+            "base_color": { "type": "string" },
+            "roughness": { "type": "number", "minimum": 0, "maximum": 1 },
+            "metalness": { "type": "number", "minimum": 0, "maximum": 1 },
+            "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "representations": {
+          "type": "object",
+          "required": ["preferred_lod", "procedural", "point_cloud"],
+          "properties": {
+            "preferred_lod": { "type": "string", "enum": ["L0", "L1", "L2", "L3"] },
+            "procedural": {
+              "type": "object",
+              "required": ["generator", "parameters"],
+              "properties": {
+                "generator": {
+                  "type": "string",
+                  "enum": [
+                    "procedural_ground",
+                    "procedural_terrain",
+                    "procedural_wall",
+                    "procedural_cliff",
+                    "procedural_pillar",
+                    "procedural_building",
+                    "procedural_boulder",
+                    "procedural_chair",
+                    "procedural_table",
+                    "procedural_tree",
+                    "procedural_planter",
+                    "procedural_humanoid",
+                    "procedural_vehicle",
+                    "procedural_box"
+                  ]
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": ["number", "string", "boolean"]
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "point_cloud": {
+              "type": "object",
+              "required": ["point_count", "sampling_seed", "surface_noise_m"],
+              "properties": {
+                "point_count": { "type": "integer", "minimum": 8 },
+                "sampling_seed": { "type": "integer" },
+                "surface_noise_m": { "type": "number", "minimum": 0 },
+                "external_uri": { "type": "string" },
+                "inline_samples": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/vec3" }
+                },
+                "inline_colors": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/vec3" }
+                }
+              },
+              "additionalProperties": false
+            },
+            "reconstructed_mesh": {
+              "type": "object",
+              "required": ["vertices", "faces"],
+              "properties": {
+                "vertices": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/vec3" }
+                },
+                "faces": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "type": "integer", "minimum": 0 },
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                },
+                "vertex_colors": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/vec3" }
+                }
+              },
+              "additionalProperties": false
+            },
+            "mesh_asset": {
+              "type": "object",
+              "properties": {
+                "glb_uri": { "type": "string" },
+                "subdivision_level": { "type": "integer", "minimum": 1, "maximum": 5 },
+                "bevel_radius": { "type": "number", "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "evidence": {
+          "type": "object",
+          "required": [
+            "overall_confidence",
+            "primary_basis",
+            "observed_coverage",
+            "source_models",
+            "observed_intervals",
+            "uncertainty_regions",
+            "notes"
+          ],
+          "properties": {
+            "overall_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "primary_basis": {
+              "type": "string",
+              "enum": ["observed", "procedural_inferred", "hybrid", "prior_hallucinated"]
+            },
+            "observed_coverage": { "type": "number", "minimum": 0, "maximum": 1 },
+            "source_models": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "observed_intervals": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": { "type": "number", "minimum": 0 },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "uncertainty_regions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "time_range", "reason", "spatial_sigma_m", "description"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "time_range": {
+                    "type": "array",
+                    "items": { "type": "number", "minimum": 0 },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "full_occlusion",
+                      "partial_occlusion",
+                      "out_of_frustum",
+                      "depth_ambiguity",
+                      "self_occlusion_backface"
+                    ]
+                  },
+                  "spatial_sigma_m": { "$ref": "#/$defs/vec3" },
+                  "description": { "type": "string" }
+                },
+                "additionalProperties": false
+              }
+            },
+            "notes": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "transform_track": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["time", "position", "quaternion", "epistemic_state", "confidence"],
+            "properties": {
+              "time": { "type": "number", "minimum": 0 },
+              "position": { "$ref": "#/$defs/vec3" },
+              "quaternion": { "$ref": "#/$defs/quat" },
+              "scale": { "$ref": "#/$defs/vec3" },
+              "epistemic_state": { "$ref": "#/$defs/epistemic_state" },
+              "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+              "position_sigma_m": { "$ref": "#/$defs/vec3" },
+              "articulation": {
+                "type": "object",
+                "additionalProperties": { "type": "number" }
+              },
+              "keypoints_3d": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": { "type": "number" },
+                  "minItems": 4,
+                  "maxItems": 4
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

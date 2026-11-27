@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Visual-to-World Compiler | SRM v0.1 Workbench</title>
+    <link rel="stylesheet" href="/src/styles/main.css" />
+  </head>
+  <body>
+    <div class="workbench-layout">
+      <header class="topbar">
+        <div class="brand-block">
+          <span class="compiler-badge">SRM v0.1</span>
+          <h1 class="app-title">Visual-to-World Compiler</h1>
+        </div>
+
+        <div class="toolbar-controls" role="group" aria-label="Compiler abstraction and rendering controls">
+          <div class="control-pair">
+            <label for="scene-select">Scene</label>
+            <select id="scene-select">
+              <option value="/scenes/atrium_walkthrough.srm.json" selected>
+                Courtyard Atrium (Occlusion Benchmark)
+              </option>
+              <option value="/scenes/lotr_they_stole_it.srm.json">
+                Compiled video clip (generate locally via npm run ingest)
+              </option>
+            </select>
+          </div>
+
+          <div class="control-pair">
+            <label for="lod-select">Abstraction</label>
+            <select id="lod-select">
+              <option value="POINTS">Points · Observed Cloud</option>
+              <option value="L0">L0 · Bounding Boxes</option>
+              <option value="L1">L1 · Coarse Primitives</option>
+              <option value="L2" selected>L2 · Procedural Geometry</option>
+              <option value="L3">L3 · Dense Reconstructed</option>
+            </select>
+          </div>
+
+          <div class="control-pair">
+            <label for="shading-select">Shading</label>
+            <select id="shading-select">
+              <option value="material" selected>PBR / Low-Poly</option>
+              <option value="epistemic">Epistemic Provenance</option>
+              <option value="confidence">Confidence Heatmap</option>
+              <option value="wireframe">Topology Wireframe</option>
+            </select>
+          </div>
+
+          <div class="control-pair">
+            <label for="occlusion-select">Occlusion Policy</label>
+            <select id="occlusion-select">
+              <option value="hypothesis_with_uncertainty" selected>Hypothesis + 2σ Envelope</option>
+              <option value="strict_observed_only">Strict Observed Only</option>
+            </select>
+          </div>
+
+          <div class="toggle-strip">
+            <button type="button" id="btn-cam-mode" class="chip-btn" aria-pressed="false">
+              Source Camera POV
+            </button>
+            <button type="button" id="btn-trajectories" class="chip-btn" aria-pressed="true">
+              Trajectories
+            </button>
+            <button type="button" id="btn-uncertainty" class="chip-btn" aria-pressed="true">
+              2σ Envelopes
+            </button>
+          </div>
+        </div>
+
+        <div class="toolbar-actions">
+          <label for="import-srm-input" class="action-btn secondary-btn">
+            Load SRM / Video
+          </label>
+          <input
+            type="file"
+            id="import-srm-input"
+            class="visually-hidden"
+            accept=".json,.mp4,.webm,.mov"
+            multiple
+          />
+          <button type="button" id="btn-export-srm" class="action-btn secondary-btn">
+            Export SRM
+          </button>
+          <button type="button" id="btn-export-glb" class="action-btn primary-btn">
+            Export GLB
+          </button>
+        </div>
+      </header>
+
+      <main class="stage-region" id="main-stage">
+        <div id="viewport-canvas-host" class="viewport-host"></div>
+
+        <!-- Synchronized Source Video / Layer B Perception Feed -->
+        <div class="sensor-card" id="sensor-card">
+          <div class="sensor-header">
+            <h2 class="sensor-title">Layer B · Source Sensor &amp; Perception</h2>
+            <div class="sensor-controls">
+              <button
+                type="button"
+                id="btn-video-audio"
+                class="icon-btn"
+                aria-pressed="false"
+                aria-label="Unmute source video audio"
+              >
+                Unmute
+              </button>
+              <label for="sensor-mode-select" class="visually-hidden">Sensor overlay mode</label>
+              <select id="sensor-mode-select" class="compact-select">
+                <option value="rgb_hud" selected>RGB + Pose / SAM 2</option>
+                <option value="depth">Depth Anything V2</option>
+                <option value="sam2_masks">SAM 2 Instance Masks</option>
+              </select>
+              <button
+                type="button"
+                id="btn-collapse-sensor"
+                class="icon-btn"
+                aria-expanded="true"
+                aria-label="Toggle sensor preview"
+              >
+                −
+              </button>
+            </div>
+          </div>
+          <div class="sensor-body" id="sensor-body">
+            <canvas
+              id="sensor-canvas"
+              class="sensor-canvas"
+              aria-label="Synchronized source camera perception feed"
+            ></canvas>
+            <video id="source-video-el" class="visually-hidden" muted playsinline preload="auto"></video>
+          </div>
+        </div>
+
+        <!-- Floating Live Telemetry Legend -->
+        <div class="stage-hud-pills">
+          <div class="hud-pill">
+            <span class="hud-label">Scene</span>
+            <strong id="hud-scene-title">atrium_walkthrough_001</strong>
+          </div>
+          <div class="hud-pill">
+            <span class="hud-label">Geometry</span>
+            <strong id="hud-geom-stats">0 tris · 0 verts</strong>
+          </div>
+          <div class="hud-pill epistemic-legend">
+            <span class="dot dot-observed"></span>Observed
+            <span class="dot dot-procedural"></span>Procedural
+            <span class="dot dot-occluded"></span>Occluded Bridge
+            <span class="dot dot-unobserved"></span>Unobserved
+          </div>
+        </div>
+      </main>
+
+      <aside class="inspector-region" aria-label="World Reconstruction Inspector">
+        <div class="tabs-shell">
+          <div class="tablist scroller" focusgroup="tablist nomemory" aria-label="Inspector views">
+            <button type="button" id="tab-entity" aria-selected="true" focusgroupstart>
+              Entity
+            </button>
+            <button type="button" id="tab-graph">
+              Scene Graph
+            </button>
+            <button type="button" id="tab-epistemic">
+              Epistemic Audit
+            </button>
+            <button type="button" id="tab-manifest">
+              Manifest IR
+            </button>
+          </div>
+
+          <div class="tabpanels-stack">
+            <div role="tabpanel" id="panel-entity" aria-labelledby="tab-entity" tabindex="0">
+              <div class="tabpanel-body scroller" id="entity-inspector-content"></div>
+            </div>
+
+            <div role="tabpanel" id="panel-graph" aria-labelledby="tab-graph" hidden="until-found">
+              <div class="tabpanel-body scroller" id="scene-graph-content"></div>
+            </div>
+
+            <div role="tabpanel" id="panel-epistemic" aria-labelledby="tab-epistemic" hidden="until-found">
+              <div class="tabpanel-body scroller" id="epistemic-audit-content"></div>
+            </div>
+
+            <div role="tabpanel" id="panel-manifest" aria-labelledby="tab-manifest" hidden="until-found">
+              <div class="tabpanel-body scroller" id="manifest-ir-content"></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <footer class="timeline-region">
+        <div class="transport-bar">
+          <div class="transport-buttons">
+            <button type="button" id="btn-play-pause" class="play-btn" aria-pressed="true">
+              Pause
+            </button>
+            <button type="button" id="btn-step-back" class="step-btn" aria-label="Previous keyframe">
+              ⏮ Key
+            </button>
+            <button type="button" id="btn-step-fwd" class="step-btn" aria-label="Next keyframe">
+              Key ⏭
+            </button>
+            <div class="control-pair compact-pair">
+              <label for="speed-select">Rate</label>
+              <select id="speed-select" class="compact-select">
+                <option value="0.25">0.25×</option>
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1.0×</option>
+                <option value="1.5">1.5×</option>
+                <option value="2">2.0×</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="scrubber-column">
+            <div class="scrubber-meta-row">
+              <label for="timeline-slider" class="timeline-label">
+                Temporal World Scrubber
+              </label>
+              <span id="timeline-epistemic-status" class="status-badge status-observed">
+                observed
+              </span>
+              <output id="timeline-readout" for="timeline-slider" class="time-readout">
+                0.00s / 16.00s
+              </output>
+            </div>
+
+            <input
+              type="range"
+              id="timeline-slider"
+              min="0"
+              max="16"
+              step="0.02"
+              value="0"
+              aria-valuetext="0.00 seconds"
+            />
+
+            <!-- Epistemic Ribbon for Selected Track + Keyframe Ticks -->
+            <div class="epistemic-ribbon-wrap" aria-hidden="true">
+              <div id="epistemic-ribbon" class="epistemic-ribbon"></div>
+              <div id="keyframe-ticks" class="keyframe-ticks"></div>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <div id="live-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

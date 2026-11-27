@@ -1,0 +1,853 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import {
+  confidenceColor,
+  createUncertaintyEnvelopeMesh,
+  epistemicColorHex,
+  updateUncertaintyEnvelope,
+} from '../generators/evidence';
+import { buildEntityRepresentation } from '../generators/registry';
+import type {
+  ArticulationRig,
+  OcclusionPolicy,
+  ShadingMode,
+} from '../generators/types';
+import type {
+  LodLevel,
+  ReconstructedEntity,
+  SceneReconstructionManifest,
+} from '../schema/srm';
+import {
+  type EvaluatedCameraState,
+  type EvaluatedEntityState,
+  evaluateCameraAtTime,
+  evaluateEntityAtTime,
+} from '../timeline/evaluator';
+import type { ReferenceFeed } from './ReferenceFeed';
+
+interface EntityRuntime {
+  entity: ReconstructedEntity;
+  anchor: THREE.Group;
+  visualRoot: THREE.Group;
+  rig?: ArticulationRig;
+  uncertaintyEnvelope: THREE.Group;
+  lastKnownGhost: THREE.Mesh;
+  vertexCount: number;
+  triangleCount: number;
+  lodOverride?: LodLevel;
+}
+
+export type CameraViewMode = 'free_orbit' | 'source_pov';
+
+export interface StageStats {
+  totalVertices: number;
+  totalTriangles: number;
+  entityCount: number;
+  activeCameraState: EvaluatedCameraState | null;
+}
+
+export class WorldStage {
+  public readonly scene: THREE.Scene;
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly orbitCamera: THREE.PerspectiveCamera;
+  public readonly sourceCamera: THREE.PerspectiveCamera;
+  public readonly controls: OrbitControls;
+
+  private readonly container: HTMLElement;
+  private readonly worldExportGroup = new THREE.Group();
+  private readonly environmentGroup = new THREE.Group();
+  private readonly objectsGroup = new THREE.Group();
+  private readonly gizmoGroup = new THREE.Group();
+  private readonly trajectoriesGroup = new THREE.Group();
+  private readonly cameraRigGizmo = new THREE.Group();
+  private gridHelper: THREE.GridHelper;
+  private selectionBox: THREE.Box3Helper;
+  private selectionBounds = new THREE.Box3();
+
+  private manifest: SceneReconstructionManifest | null = null;
+  private runtimes = new Map<string, EntityRuntime>();
+  private evaluatedStates = new Map<string, EvaluatedEntityState>();
+  private currentCameraState: EvaluatedCameraState | null = null;
+
+  private globalLod: LodLevel = 'L2';
+  private shadingMode: ShadingMode = 'material';
+  private occlusionPolicy: OcclusionPolicy = 'hypothesis_with_uncertainty';
+  private cameraViewMode: CameraViewMode = 'free_orbit';
+  private showTrajectories = true;
+  private showUncertainty = true;
+  private showCameraFrustum = true;
+
+  private selectedEntityId: string | null = null;
+  private currentTime = 0;
+  private isPlaying = true;
+  private playbackSpeed = 1.0;
+  private lastFrameClock = performance.now();
+
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private pointerDownPos = { x: 0, y: 0 };
+
+  private referenceFeed: ReferenceFeed | null = null;
+  private onSelectEntity?: (entityId: string | null) => void;
+  private onTimeTick?: (
+    time: number,
+    states: Map<string, EvaluatedEntityState>,
+    stats: StageStats,
+  ) => void;
+  private colorSchemeMql: MediaQueryList;
+
+  constructor(
+    container: HTMLElement,
+    callbacks: {
+      onSelectEntity?: (entityId: string | null) => void;
+      onTimeTick?: (
+        time: number,
+        states: Map<string, EvaluatedEntityState>,
+        stats: StageStats,
+      ) => void;
+    } = {},
+  ) {
+    this.container = container;
+    this.onSelectEntity = callbacks.onSelectEntity;
+    this.onTimeTick = callbacks.onTimeTick;
+
+    this.scene = new THREE.Scene();
+    this.worldExportGroup.name = 'WORLD';
+    this.environmentGroup.name = 'ENVIRONMENT';
+    this.objectsGroup.name = 'OBJECTS';
+    this.worldExportGroup.add(this.environmentGroup, this.objectsGroup);
+    this.scene.add(this.worldExportGroup, this.gizmoGroup);
+
+    this.gizmoGroup.add(this.trajectoriesGroup, this.cameraRigGizmo);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.container.appendChild(this.renderer.domElement);
+
+    this.orbitCamera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 180);
+    this.orbitCamera.position.set(-7.6, 7.2, 11.4);
+
+    this.sourceCamera = new THREE.PerspectiveCamera(50, 16 / 9, 0.15, 75);
+
+    this.controls = new OrbitControls(this.orbitCamera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.065;
+    this.controls.target.set(0, 1.1, 0.2);
+    this.controls.maxPolarAngle = Math.PI * 0.495;
+    this.controls.minDistance = 2.0;
+    this.controls.maxDistance = 42.0;
+
+    // Lighting rig
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.88);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff7ed, 1.85);
+    sun.position.set(8.5, 14.5, 9.5);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 42;
+    sun.shadow.camera.left = -12;
+    sun.shadow.camera.right = 12;
+    sun.shadow.camera.top = 12;
+    sun.shadow.camera.bottom = -12;
+    sun.shadow.bias = -0.0005;
+    this.scene.add(sun);
+
+    const fill = new THREE.DirectionalLight(0x93c5fd, 0.45);
+    fill.position.set(-9, 6, -7);
+    this.scene.add(fill);
+
+    this.gridHelper = new THREE.GridHelper(22, 22, 0x475569, 0x1e293b);
+    this.gridHelper.position.y = 0.004;
+    this.gizmoGroup.add(this.gridHelper);
+
+    this.selectionBox = new THREE.Box3Helper(this.selectionBounds, new THREE.Color(0x38bdf8));
+    this.selectionBox.visible = false;
+    this.gizmoGroup.add(this.selectionBox);
+
+    this.buildCameraFrustumGizmo();
+
+    // Adapt 3D canvas backdrop to OS color scheme & live runtime changes
+    this.colorSchemeMql = window.matchMedia('(prefers-color-scheme: dark)');
+    this.applyThemeBackdrop(this.colorSchemeMql.matches);
+    this.colorSchemeMql.addEventListener('change', (e) => {
+      this.applyThemeBackdrop(e.matches);
+    });
+
+    this.bindInteractionEvents();
+    this.handleResize();
+
+    const resizeObserver = new ResizeObserver(() => this.handleResize());
+    resizeObserver.observe(this.container);
+
+    this.renderer.setAnimationLoop(() => this.frameLoop());
+  }
+
+  public attachReferenceFeed(feed: ReferenceFeed): void {
+    this.referenceFeed = feed;
+  }
+
+  private applyThemeBackdrop(isDark: boolean): void {
+    const bgHex = isDark ? 0x0b101b : 0xeaf0f7;
+    this.scene.background = new THREE.Color(bgHex);
+    this.scene.fog = new THREE.FogExp2(bgHex, 0.016);
+
+    this.gizmoGroup.remove(this.gridHelper);
+    this.gridHelper.dispose();
+    this.gridHelper = new THREE.GridHelper(
+      22,
+      22,
+      isDark ? 0x475569 : 0x94a3b8,
+      isDark ? 0x1e293b : 0xcbd5e1,
+    );
+    this.gridHelper.position.y = 0.004;
+    this.gizmoGroup.add(this.gridHelper);
+  }
+
+  private buildCameraFrustumGizmo(): void {
+    this.cameraRigGizmo.clear();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.18, 0.22),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+    );
+    this.cameraRigGizmo.add(body);
+
+    // Frustum pyramid pointing down -Z
+    const conePts = [
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(-0.95, 0.54, -1.6),
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.95, 0.54, -1.6),
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.95, -0.54, -1.6),
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(-0.95, -0.54, -1.6),
+      new THREE.Vector3(-0.95, 0.54, -1.6),
+      new THREE.Vector3(0.95, 0.54, -1.6),
+      new THREE.Vector3(0.95, 0.54, -1.6),
+      new THREE.Vector3(0.95, -0.54, -1.6),
+      new THREE.Vector3(0.95, -0.54, -1.6),
+      new THREE.Vector3(-0.95, -0.54, -1.6),
+      new THREE.Vector3(-0.95, -0.54, -1.6),
+      new THREE.Vector3(-0.95, 0.54, -1.6),
+    ];
+    const frustumGeom = new THREE.BufferGeometry().setFromPoints(conePts);
+    const frustumLines = new THREE.LineSegments(
+      frustumGeom,
+      new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.78,
+      }),
+    );
+    this.cameraRigGizmo.add(frustumLines);
+  }
+
+  public loadManifest(manifest: SceneReconstructionManifest): void {
+    this.clearSceneEntities();
+    this.manifest = manifest;
+
+    const intr = manifest.camera.intrinsics;
+    this.sourceCamera.fov = intr.fov_y_deg;
+    this.sourceCamera.aspect = intr.aspect;
+    this.sourceCamera.near = intr.near;
+    this.sourceCamera.far = intr.far;
+    this.sourceCamera.updateProjectionMatrix();
+
+    for (const entity of manifest.entities) {
+      this.createEntityRuntime(entity);
+    }
+
+    this.rebuildTrajectoryLines();
+    this.referenceFeed?.attachVideoFile(manifest.source_media.uri ?? null);
+    this.referenceFeed?.resetTrails();
+    this.currentTime = 0;
+
+    // Default select primary dynamic subject if present
+    const defaultTarget =
+      manifest.entities.find((e) => !e.is_static) ??
+      manifest.entities[0] ??
+      null;
+    this.setSelectedEntity(defaultTarget ? defaultTarget.id : null);
+    this.evaluateAtCurrentTime();
+
+    // Frame OrbitCamera around primary subject / scene center automatically
+    if (defaultTarget) {
+      const st = this.evaluatedStates.get(defaultTarget.id);
+      const cam0 = this.currentCameraState;
+      if (st && cam0) {
+        const lookAt = st.position
+          .clone()
+          .add(new THREE.Vector3(0, defaultTarget.bounds.height * 0.55, -0.4));
+        this.controls.target.copy(lookAt);
+        // Offset orbit camera to an informative 3/4 elevated vantage relative to source camera
+        const offset = cam0.position
+          .clone()
+          .sub(lookAt)
+          .multiplyScalar(1.25)
+          .add(new THREE.Vector3(-2.6, 1.9, 1.1));
+        this.orbitCamera.position.copy(lookAt).add(offset);
+        this.controls.update();
+      }
+    }
+  }
+
+  public getManifest(): SceneReconstructionManifest | null {
+    return this.manifest;
+  }
+
+  private clearSceneEntities(): void {
+    for (const rt of this.runtimes.values()) {
+      this.disposeObject3D(rt.anchor);
+      this.disposeObject3D(rt.lastKnownGhost);
+    }
+    this.runtimes.clear();
+    this.environmentGroup.clear();
+    this.objectsGroup.clear();
+    this.disposeObject3D(this.trajectoriesGroup);
+    this.trajectoriesGroup.clear();
+  }
+
+  private disposeObject3D(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
+        obj.geometry?.dispose();
+        if (Array.isArray(obj.material)) {
+          for (const m of obj.material) m.dispose();
+        } else if (obj.material) {
+          obj.material.dispose();
+        }
+      }
+    });
+  }
+
+  private createEntityRuntime(entity: ReconstructedEntity, lodOverride?: LodLevel): void {
+    const effectiveLod = lodOverride ?? this.globalLod;
+    const built = buildEntityRepresentation(entity, effectiveLod);
+
+    const anchor = new THREE.Group();
+    anchor.name = entity.id;
+    anchor.userData.entityId = entity.id;
+    built.root.userData.entityId = entity.id;
+
+    const uncertaintyEnvelope = createUncertaintyEnvelopeMesh();
+    anchor.add(built.root, uncertaintyEnvelope);
+
+    if (entity.layer === 'environment') {
+      this.environmentGroup.add(anchor);
+    } else {
+      this.objectsGroup.add(anchor);
+    }
+
+    // Last-known observed marker for Strict Epistemic Policy
+    const ghostGeom = new THREE.BoxGeometry(
+      entity.bounds.width * 0.85,
+      entity.bounds.height * 0.92,
+      entity.bounds.depth * 0.85,
+    );
+    const ghostMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.45,
+    });
+    const lastKnownGhost = new THREE.Mesh(ghostGeom, ghostMat);
+    lastKnownGhost.visible = false;
+    this.gizmoGroup.add(lastKnownGhost);
+
+    this.runtimes.set(entity.id, {
+      entity,
+      anchor,
+      visualRoot: built.root,
+      rig: built.rig,
+      uncertaintyEnvelope,
+      lastKnownGhost,
+      vertexCount: built.vertexCount,
+      triangleCount: built.triangleCount,
+      lodOverride,
+    });
+  }
+
+  public rebuildEntity(entityId: string): void {
+    const existing = this.runtimes.get(entityId);
+    if (!existing) return;
+    const { entity, lodOverride } = existing;
+
+    existing.anchor.parent?.remove(existing.anchor);
+    existing.lastKnownGhost.parent?.remove(existing.lastKnownGhost);
+    this.disposeObject3D(existing.anchor);
+    this.disposeObject3D(existing.lastKnownGhost);
+    this.runtimes.delete(entityId);
+
+    this.createEntityRuntime(entity, lodOverride);
+    this.evaluateAtCurrentTime();
+  }
+
+  public rebuildAllEntities(): void {
+    if (!this.manifest) return;
+    const overrides = new Map<string, LodLevel | undefined>();
+    for (const [id, rt] of this.runtimes.entries()) {
+      overrides.set(id, rt.lodOverride);
+    }
+
+    for (const rt of this.runtimes.values()) {
+      rt.anchor.parent?.remove(rt.anchor);
+      rt.lastKnownGhost.parent?.remove(rt.lastKnownGhost);
+      this.disposeObject3D(rt.anchor);
+      this.disposeObject3D(rt.lastKnownGhost);
+    }
+    this.runtimes.clear();
+
+    for (const entity of this.manifest.entities) {
+      this.createEntityRuntime(entity, overrides.get(entity.id));
+    }
+    this.evaluateAtCurrentTime();
+  }
+
+  private rebuildTrajectoryLines(): void {
+    this.disposeObject3D(this.trajectoriesGroup);
+    this.trajectoriesGroup.clear();
+    if (!this.manifest) return;
+
+    // 1. Source Camera path
+    const camPts = this.manifest.camera.trajectory.map(
+      (c) => new THREE.Vector3(...c.position),
+    );
+    if (camPts.length > 1) {
+      const camGeom = new THREE.BufferGeometry().setFromPoints(camPts);
+      const camLine = new THREE.Line(
+        camGeom,
+        new THREE.LineBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.65,
+        }),
+      );
+      this.trajectoriesGroup.add(camLine);
+    }
+
+    // 2. Dynamic object trajectories segmented by epistemic state
+    for (const entity of this.manifest.entities) {
+      if (entity.is_static || entity.transform_track.length < 2) continue;
+
+      const track = entity.transform_track;
+      let segStart = 0;
+      while (segStart < track.length - 1) {
+        const stateType = track[segStart + 1].epistemic_state;
+        let segEnd = segStart + 1;
+        while (
+          segEnd + 1 < track.length &&
+          track[segEnd + 1].epistemic_state === stateType
+        ) {
+          segEnd++;
+        }
+
+        const pts: THREE.Vector3[] = [];
+        for (let k = segStart; k <= segEnd; k++) {
+          pts.push(
+            new THREE.Vector3(
+              track[k].position[0],
+              track[k].position[1] + 0.06,
+              track[k].position[2],
+            ),
+          );
+        }
+
+        const geom = new THREE.BufferGeometry().setFromPoints(pts);
+        if (stateType === 'occluded_inferred' || stateType === 'unobserved') {
+          const mat = new THREE.LineDashedMaterial({
+            color: stateType === 'unobserved' ? 0xf43f5e : 0xf59e0b,
+            dashSize: 0.22,
+            gapSize: 0.14,
+            transparent: true,
+            opacity: 0.9,
+          });
+          const line = new THREE.Line(geom, mat);
+          line.computeLineDistances();
+          this.trajectoriesGroup.add(line);
+        } else {
+          const mat = new THREE.LineBasicMaterial({
+            color: 0x10b981,
+            transparent: true,
+            opacity: 0.85,
+          });
+          const line = new THREE.Line(geom, mat);
+          this.trajectoriesGroup.add(line);
+        }
+
+        segStart = segEnd;
+      }
+    }
+
+    this.trajectoriesGroup.visible = this.showTrajectories;
+  }
+
+  public setGlobalLod(lod: LodLevel): void {
+    this.globalLod = lod;
+    for (const rt of this.runtimes.values()) {
+      rt.lodOverride = undefined;
+    }
+    this.rebuildAllEntities();
+  }
+
+  public getGlobalLod(): LodLevel {
+    return this.globalLod;
+  }
+
+  public setEntityLodOverride(entityId: string, lod: LodLevel | undefined): void {
+    const rt = this.runtimes.get(entityId);
+    if (!rt) return;
+    rt.lodOverride = lod;
+    this.rebuildEntity(entityId);
+  }
+
+  public getEntityLodOverride(entityId: string): LodLevel | undefined {
+    return this.runtimes.get(entityId)?.lodOverride;
+  }
+
+  public setShadingMode(mode: ShadingMode): void {
+    this.shadingMode = mode;
+    this.evaluateAtCurrentTime();
+  }
+
+  public setOcclusionPolicy(policy: OcclusionPolicy): void {
+    this.occlusionPolicy = policy;
+    this.evaluateAtCurrentTime();
+  }
+
+  public setCameraViewMode(mode: CameraViewMode): void {
+    this.cameraViewMode = mode;
+    this.controls.enabled = mode === 'free_orbit';
+    this.cameraRigGizmo.visible = this.showCameraFrustum && mode === 'free_orbit';
+  }
+
+  public setShowTrajectories(show: boolean): void {
+    this.showTrajectories = show;
+    this.trajectoriesGroup.visible = show;
+  }
+
+  public setShowUncertainty(show: boolean): void {
+    this.showUncertainty = show;
+    this.evaluateAtCurrentTime();
+  }
+
+  public setShowCameraFrustum(show: boolean): void {
+    this.showCameraFrustum = show;
+    this.cameraRigGizmo.visible = show && this.cameraViewMode === 'free_orbit';
+  }
+
+  public setPlaying(playing: boolean): void {
+    this.isPlaying = playing;
+    this.referenceFeed?.syncVideoTime(this.currentTime, playing);
+  }
+
+  public getPlaying(): boolean {
+    return this.isPlaying;
+  }
+
+  public setPlaybackSpeed(speed: number): void {
+    this.playbackSpeed = speed;
+  }
+
+  public setTime(time: number): void {
+    const dur = this.manifest?.source_media.duration ?? 16;
+    this.currentTime = THREE.MathUtils.clamp(time, 0, dur);
+    this.referenceFeed?.syncVideoTime(this.currentTime, this.isPlaying);
+    this.evaluateAtCurrentTime();
+  }
+
+  public getTime(): number {
+    return this.currentTime;
+  }
+
+  public setSelectedEntity(entityId: string | null): void {
+    this.selectedEntityId = entityId;
+    this.updateSelectionHighlight();
+    this.onSelectEntity?.(entityId);
+  }
+
+  public getSelectedEntityId(): string | null {
+    return this.selectedEntityId;
+  }
+
+  public focusEntity(entityId: string): void {
+    const state = this.evaluatedStates.get(entityId);
+    const rt = this.runtimes.get(entityId);
+    if (!state || !rt) return;
+    this.setCameraViewMode('free_orbit');
+    this.controls.target.copy(state.position).add(new THREE.Vector3(0, rt.entity.bounds.height * 0.5, 0));
+    this.controls.update();
+  }
+
+  public getStageStats(): StageStats {
+    let totalVertices = 0;
+    let totalTriangles = 0;
+    for (const rt of this.runtimes.values()) {
+      totalVertices += rt.vertexCount;
+      totalTriangles += rt.triangleCount;
+    }
+    return {
+      totalVertices,
+      totalTriangles,
+      entityCount: this.runtimes.size,
+      activeCameraState: this.currentCameraState,
+    };
+  }
+
+  public evaluateAtCurrentTime(): void {
+    if (!this.manifest) return;
+
+    // 1. Evaluate source camera pose
+    const camState = evaluateCameraAtTime(
+      this.manifest.camera.trajectory,
+      this.currentTime,
+    );
+    this.currentCameraState = camState;
+    this.sourceCamera.position.copy(camState.position);
+    this.sourceCamera.quaternion.copy(camState.quaternion);
+    this.cameraRigGizmo.position.copy(camState.position);
+    this.cameraRigGizmo.quaternion.copy(camState.quaternion);
+    this.cameraRigGizmo.visible =
+      this.showCameraFrustum && this.cameraViewMode === 'free_orbit';
+
+    // 2. Evaluate all reconstructed entities
+    this.evaluatedStates.clear();
+    for (const [id, rt] of this.runtimes.entries()) {
+      const state = evaluateEntityAtTime(rt.entity, this.currentTime);
+      this.evaluatedStates.set(id, state);
+
+      rt.anchor.position.copy(state.position);
+      rt.anchor.quaternion.copy(state.quaternion);
+      rt.anchor.scale.copy(state.scale);
+
+      rt.rig?.update(state.articulation, state.keypoints3d);
+
+      const isSpeculative =
+        state.epistemicState === 'occluded_inferred' ||
+        state.epistemicState === 'unobserved';
+
+      if (isSpeculative && this.occlusionPolicy === 'strict_observed_only') {
+        rt.visualRoot.visible = false;
+        if (state.lastObservedPosition) {
+          rt.lastKnownGhost.visible = true;
+          rt.lastKnownGhost.position
+            .copy(state.lastObservedPosition)
+            .add(new THREE.Vector3(0, rt.entity.bounds.height * 0.46, 0));
+        } else {
+          rt.lastKnownGhost.visible = false;
+        }
+      } else {
+        rt.visualRoot.visible = true;
+        rt.lastKnownGhost.visible = false;
+      }
+
+      this.applyEntityShading(rt, state, isSpeculative);
+
+      updateUncertaintyEnvelope(
+        rt.uncertaintyEnvelope,
+        state.positionSigma,
+        rt.entity.bounds.height,
+        state.epistemicState,
+        this.showUncertainty && !rt.entity.is_static,
+      );
+    }
+
+    this.updateSelectionHighlight();
+    this.onTimeTick?.(this.currentTime, this.evaluatedStates, this.getStageStats());
+  }
+
+  private applyEntityShading(
+    rt: EntityRuntime,
+    state: EvaluatedEntityState,
+    isSpeculative: boolean,
+  ): void {
+    const mode = this.shadingMode;
+    const epHex = epistemicColorHex(state.epistemicState, rt.entity.evidence.primary_basis);
+    const confCol = confidenceColor(state.confidence);
+
+    rt.visualRoot.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+        const mat = obj.material;
+        const baseHex = (mat.userData.baseColorHex as number | undefined) ?? 0x94a3b8;
+        const baseOpacity = (mat.userData.baseOpacity as number | undefined) ?? 1.0;
+        const hasVC = Boolean(mat.userData.hasVertexColors);
+        const wantVC = hasVC && (mode === 'material' || mode === 'wireframe');
+        if (mat.vertexColors !== wantVC) {
+          mat.vertexColors = wantVC;
+          mat.needsUpdate = true;
+        }
+
+        if (mode === 'wireframe') {
+          mat.color.setHex(baseHex);
+          mat.wireframe = true;
+          mat.transparent = baseOpacity < 1;
+          mat.opacity = baseOpacity;
+        } else if (mode === 'epistemic') {
+          mat.color.setHex(epHex);
+          mat.wireframe = isSpeculative;
+          mat.transparent = isSpeculative || baseOpacity < 1;
+          mat.opacity = isSpeculative ? 0.55 : baseOpacity;
+        } else if (mode === 'confidence') {
+          mat.color.copy(confCol);
+          mat.wireframe = isSpeculative;
+          mat.transparent = isSpeculative || baseOpacity < 1;
+          mat.opacity = isSpeculative ? 0.55 : baseOpacity;
+        } else {
+          mat.color.setHex(baseHex);
+          mat.wireframe = isSpeculative;
+          mat.transparent = isSpeculative || baseOpacity < 1;
+          mat.opacity = isSpeculative ? 0.48 : baseOpacity;
+        }
+      }
+    });
+  }
+
+  private updateSelectionHighlight(): void {
+    if (!this.selectedEntityId) {
+      this.selectionBox.visible = false;
+      return;
+    }
+    const rt = this.runtimes.get(this.selectedEntityId);
+    if (!rt) {
+      this.selectionBox.visible = false;
+      return;
+    }
+    rt.anchor.updateMatrixWorld(true);
+    this.selectionBounds.setFromObject(rt.visualRoot);
+    if (this.selectionBounds.isEmpty()) {
+      this.selectionBox.visible = false;
+    } else {
+      this.selectionBounds.expandByScalar(0.05);
+      this.selectionBox.visible = true;
+    }
+  }
+
+  private frameLoop(): void {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.lastFrameClock) / 1000);
+    this.lastFrameClock = now;
+
+    if (this.manifest && this.isPlaying) {
+      const dur = this.manifest.source_media.duration;
+      this.currentTime = (this.currentTime + dt * this.playbackSpeed) % dur;
+      this.evaluateAtCurrentTime();
+    }
+
+    if (this.cameraViewMode === 'free_orbit') {
+      this.controls.update();
+    }
+
+    // 1. Render synchronized Source Camera ReferenceFeed (hiding editor gizmos & speculative ghosts!)
+    if (this.manifest && this.referenceFeed) {
+      const hiddenSpeculative: Array<{ obj: THREE.Object3D; prev: boolean }> = [];
+      this.referenceFeed.render(
+        this.renderer,
+        this.scene,
+        this.sourceCamera,
+        this.manifest,
+        this.evaluatedStates,
+        this.selectedEntityId,
+        this.currentTime,
+        () => {
+          this.gizmoGroup.visible = false;
+          // In the raw camera sensor pass, restore solid surfaces so foreground occluders block rays cleanly
+          for (const [, rt] of this.runtimes.entries()) {
+            hiddenSpeculative.push({ obj: rt.uncertaintyEnvelope, prev: rt.uncertaintyEnvelope.visible });
+            rt.uncertaintyEnvelope.visible = false;
+          }
+        },
+        () => {
+          this.gizmoGroup.visible = true;
+          for (const item of hiddenSpeculative) {
+            item.obj.visible = item.prev;
+          }
+        },
+      );
+    }
+
+    // 2. Render primary 3D viewport
+    const activeCam =
+      this.cameraViewMode === 'source_pov' ? this.sourceCamera : this.orbitCamera;
+    this.renderer.render(this.scene, activeCam);
+  }
+
+  private bindInteractionEvents(): void {
+    const dom = this.renderer.domElement;
+
+    dom.addEventListener('pointerdown', (ev) => {
+      this.pointerDownPos = { x: ev.clientX, y: ev.clientY };
+    });
+
+    dom.addEventListener('pointerup', (ev) => {
+      const dist = Math.hypot(
+        ev.clientX - this.pointerDownPos.x,
+        ev.clientY - this.pointerDownPos.y,
+      );
+      if (dist > 5) return; // Dragged orbit camera, not a click
+
+      const rect = dom.getBoundingClientRect();
+      this.pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+
+      const cam =
+        this.cameraViewMode === 'source_pov' ? this.sourceCamera : this.orbitCamera;
+      this.raycaster.setFromCamera(this.pointerNdc, cam);
+
+      const targets: THREE.Object3D[] = [this.objectsGroup, this.environmentGroup];
+      const hits = this.raycaster.intersectObjects(targets, true);
+      for (const hit of hits) {
+        let cur: THREE.Object3D | null = hit.object;
+        while (cur) {
+          const eid = cur.userData?.entityId as string | undefined;
+          if (eid) {
+            this.setSelectedEntity(eid);
+            return;
+          }
+          cur = cur.parent;
+        }
+      }
+    });
+  }
+
+  public handleResize(): void {
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    this.orbitCamera.aspect = width / height;
+    this.orbitCamera.updateProjectionMatrix();
+    this.renderer.setSize(width, height, false);
+  }
+
+  public async exportGLB(): Promise<Blob> {
+    const exporter = new GLTFExporter();
+    // Temporarily ensure solid materials for clean asset export
+    const prevMode = this.shadingMode;
+    this.setShadingMode('material');
+
+    const glbBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+      exporter.parse(
+        this.worldExportGroup,
+        (result) => {
+          if (result instanceof ArrayBuffer) {
+            resolve(result);
+          } else {
+            reject(new Error('Expected binary ArrayBuffer from GLTFExporter'));
+          }
+        },
+        (err) => reject(err),
+        { binary: true },
+      );
+    });
+
+    this.setShadingMode(prevMode);
+    return new Blob([glbBuffer], { type: 'model/gltf-binary' });
+  }
+}

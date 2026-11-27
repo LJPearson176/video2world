@@ -1,0 +1,24 @@
+{
+  "name": "v2w-world-compiler",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Universal Visual-to-World Compiler: Scene Reconstruction Manifest (SRM v0.1), Procedural L0-L3 Generators, and Epistemic Three.js Workbench",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "compile:demo": "PYTHONPATH=compiler python3 -m v2w_compiler.synthetic_demo --out public/scenes/atrium_walkthrough.srm.json --schema schema/srm.v0.1.schema.json",
+    "ingest": "OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 PYTHONPATH=compiler python3 -m v2w_compiler.ingest_video"
+  },
+  "dependencies": {
+    "@microsoft/focusgroup-polyfill": "^1.6.0",
+    "three": "^0.170.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}

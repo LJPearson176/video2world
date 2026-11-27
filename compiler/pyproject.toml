@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "v2w-compiler"
+version = "0.1.0"
+description = "Universal Visual-to-World Compiler: Layer B FrameObservation -> Layer C/D Scene Reconstruction Manifest (SRM v0.1)"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["v2w_compiler*"]

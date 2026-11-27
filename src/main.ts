@@ -6,7 +6,7 @@ import {
   type SceneReconstructionManifest,
 } from './schema/srm';
 import type { EvaluatedEntityState } from './timeline/evaluator';
-import { ReferenceFeed, type SensorOverlayMode } from './viewer/ReferenceFeed';
+import { ReferenceFeed } from './viewer/ReferenceFeed';
 import { type StageStats, WorldStage } from './viewer/WorldStage';
 
 // Load focusgroup polyfill only when native browser support is missing
@@ -92,14 +92,19 @@ initInspectorTabs();
 
 // DOM references
 const viewportHost = document.getElementById('viewport-canvas-host') as HTMLElement;
-const sensorCanvas = document.getElementById('sensor-canvas') as HTMLCanvasElement;
-const sourceVideoEl = document.getElementById('source-video-el') as HTMLVideoElement;
+const sensorCanvasRgb = document.getElementById('sensor-canvas-rgb') as HTMLCanvasElement;
+const sensorCanvasDepth = document.getElementById('sensor-canvas-depth') as HTMLCanvasElement;
+const sensorCanvasMasks = document.getElementById('sensor-canvas-masks') as HTMLCanvasElement;
+const sourceVideoRgb = document.getElementById('source-video-rgb') as HTMLVideoElement;
+const sourceVideoDepth = document.getElementById('source-video-depth') as HTMLVideoElement;
+const sourceVideoMasks = document.getElementById('source-video-masks') as HTMLVideoElement;
+const sensorSyncBadge = document.getElementById('sensor-sync-readout');
+const sensorKfBadge = document.getElementById('sensor-kf-badge');
 
 const sceneSelect = document.getElementById('scene-select') as HTMLSelectElement;
 const lodSelect = document.getElementById('lod-select') as HTMLSelectElement;
 const shadingSelect = document.getElementById('shading-select') as HTMLSelectElement;
 const occlusionSelect = document.getElementById('occlusion-select') as HTMLSelectElement;
-const sensorModeSelect = document.getElementById('sensor-mode-select') as HTMLSelectElement;
 const speedSelect = document.getElementById('speed-select') as HTMLSelectElement;
 
 const btnCamMode = document.getElementById('btn-cam-mode') as HTMLButtonElement;
@@ -137,7 +142,16 @@ let liveEntityConfEl: HTMLElement | null = null;
 let liveEntitySigmaEl: HTMLElement | null = null;
 let sceneGraphBadges = new Map<string, HTMLElement>();
 
-const referenceFeed = new ReferenceFeed(sensorCanvas, sourceVideoEl);
+const referenceFeed = new ReferenceFeed({
+  canvasRgb: sensorCanvasRgb,
+  canvasDepth: sensorCanvasDepth,
+  canvasMasks: sensorCanvasMasks,
+  videoRgb: sourceVideoRgb,
+  videoDepth: sourceVideoDepth,
+  videoMasks: sourceVideoMasks,
+  syncBadgeEl: sensorSyncBadge,
+  kfBadgeEl: sensorKfBadge,
+});
 
 const stage = new WorldStage(viewportHost, {
   onSelectEntity: (entityId) => {
@@ -696,10 +710,6 @@ occlusionSelect.addEventListener('change', () => {
   stage.setOcclusionPolicy(occlusionSelect.value as OcclusionPolicy);
 });
 
-sensorModeSelect.addEventListener('change', () => {
-  referenceFeed.setOverlayMode(sensorModeSelect.value as SensorOverlayMode);
-});
-
 btnVideoAudio.addEventListener('click', () => {
   const nextUnmuted = referenceFeed.getMuted();
   referenceFeed.setMuted(!nextUnmuted);
@@ -856,6 +866,20 @@ function applyLoadedManifest(manifest: SceneReconstructionManifest): void {
   renderEpistemicRibbon(stage.getSelectedEntityId());
 }
 
-// Initial bootstrap
+// Initial bootstrap: prefer locally compiled video scene when present, else bundled benchmark
 syncRangeSlider(timelineSlider);
+const localClipUrl = '/scenes/lotr_they_stole_it.srm.json';
+try {
+  const probe = await fetch(localClipUrl, { method: 'HEAD' });
+  const isJson = probe.ok && (probe.headers.get('content-type') ?? '').includes('json');
+  if (isJson) {
+    sceneSelect.value = localClipUrl;
+  } else {
+    const opt = sceneSelect.querySelector<HTMLOptionElement>(`option[value="${localClipUrl}"]`);
+    if (opt) opt.hidden = true;
+    sceneSelect.value = '/scenes/atrium_walkthrough.srm.json';
+  }
+} catch {
+  sceneSelect.value = '/scenes/atrium_walkthrough.srm.json';
+}
 await fetchAndLoadSceneUrl(sceneSelect.value);

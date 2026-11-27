@@ -26,6 +26,26 @@ import {
 } from '../timeline/evaluator';
 import type { ReferenceFeed } from './ReferenceFeed';
 
+const SAM2_INSTANCE_PALETTE = [
+  0x22d3ee, // electric cyan
+  0xa855f7, // violet
+  0xf59e0b, // amber
+  0x10b981, // emerald
+  0xec4899, // rose
+  0x3b82f6, // royal blue
+  0xf97316, // orange
+  0x84cc16, // lime
+];
+
+function hashEntityPaletteHex(id: string, category: string): number {
+  if (category === 'ground' || category === 'terrain') return 0x10b981;
+  let h = 0;
+  for (let i = 0; i < id.length; i++) {
+    h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return SAM2_INSTANCE_PALETTE[h % SAM2_INSTANCE_PALETTE.length];
+}
+
 interface EntityRuntime {
   entity: ReconstructedEntity;
   anchor: THREE.Group;
@@ -33,6 +53,7 @@ interface EntityRuntime {
   rig?: ArticulationRig;
   uncertaintyEnvelope: THREE.Group;
   lastKnownGhost: THREE.Mesh;
+  maskMaterial: THREE.MeshBasicMaterial;
   vertexCount: number;
   triangleCount: number;
   lodOverride?: LodLevel;
@@ -268,7 +289,12 @@ export class WorldStage {
     }
 
     this.rebuildTrajectoryLines();
-    this.referenceFeed?.attachVideoFile(manifest.source_media.uri ?? null);
+    this.referenceFeed?.applyAspect(intr.aspect);
+    this.referenceFeed?.attachMediaBundle({
+      rgbUri: manifest.source_media.uri ?? null,
+      depthUri: manifest.source_media.depth_uri ?? null,
+      masksUri: manifest.source_media.masks_uri ?? null,
+    });
     this.referenceFeed?.resetTrails();
     this.currentTime = 0;
 
@@ -309,6 +335,7 @@ export class WorldStage {
     for (const rt of this.runtimes.values()) {
       this.disposeObject3D(rt.anchor);
       this.disposeObject3D(rt.lastKnownGhost);
+      rt.maskMaterial.dispose();
     }
     this.runtimes.clear();
     this.environmentGroup.clear();
@@ -348,7 +375,6 @@ export class WorldStage {
       this.objectsGroup.add(anchor);
     }
 
-    // Last-known observed marker for Strict Epistemic Policy
     const ghostGeom = new THREE.BoxGeometry(
       entity.bounds.width * 0.85,
       entity.bounds.height * 0.92,
@@ -364,6 +390,11 @@ export class WorldStage {
     lastKnownGhost.visible = false;
     this.gizmoGroup.add(lastKnownGhost);
 
+    const maskMaterial = new THREE.MeshBasicMaterial({
+      color: hashEntityPaletteHex(entity.id, entity.category),
+      side: THREE.DoubleSide,
+    });
+
     this.runtimes.set(entity.id, {
       entity,
       anchor,
@@ -371,6 +402,7 @@ export class WorldStage {
       rig: built.rig,
       uncertaintyEnvelope,
       lastKnownGhost,
+      maskMaterial,
       vertexCount: built.vertexCount,
       triangleCount: built.triangleCount,
       lodOverride,
@@ -386,6 +418,7 @@ export class WorldStage {
     existing.lastKnownGhost.parent?.remove(existing.lastKnownGhost);
     this.disposeObject3D(existing.anchor);
     this.disposeObject3D(existing.lastKnownGhost);
+    existing.maskMaterial.dispose();
     this.runtimes.delete(entityId);
 
     this.createEntityRuntime(entity, lodOverride);
@@ -404,6 +437,7 @@ export class WorldStage {
       rt.lastKnownGhost.parent?.remove(rt.lastKnownGhost);
       this.disposeObject3D(rt.anchor);
       this.disposeObject3D(rt.lastKnownGhost);
+      rt.maskMaterial.dispose();
     }
     this.runtimes.clear();
 
@@ -746,9 +780,14 @@ export class WorldStage {
       this.controls.update();
     }
 
-    // 1. Render synchronized Source Camera ReferenceFeed (hiding editor gizmos & speculative ghosts!)
+    // 1. Render synchronized 3-window Layer B Perception Stack
     if (this.manifest && this.referenceFeed) {
-      const hiddenSpeculative: Array<{ obj: THREE.Object3D; prev: boolean }> = [];
+      const hiddenObjs: Array<{ obj: THREE.Object3D; prev: boolean }> = [];
+      const savedMaterials: Array<{
+        mesh: THREE.Mesh;
+        prevMat: THREE.Material | THREE.Material[];
+      }> = [];
+
       this.referenceFeed.render(
         this.renderer,
         this.scene,
@@ -757,19 +796,54 @@ export class WorldStage {
         this.evaluatedStates,
         this.selectedEntityId,
         this.currentTime,
-        () => {
-          this.gizmoGroup.visible = false;
-          // In the raw camera sensor pass, restore solid surfaces so foreground occluders block rays cleanly
-          for (const [, rt] of this.runtimes.entries()) {
-            hiddenSpeculative.push({ obj: rt.uncertaintyEnvelope, prev: rt.uncertaintyEnvelope.visible });
-            rt.uncertaintyEnvelope.visible = false;
-          }
-        },
-        () => {
-          this.gizmoGroup.visible = true;
-          for (const item of hiddenSpeculative) {
-            item.obj.visible = item.prev;
-          }
+        this.isPlaying,
+        {
+          beforeSensorPass: () => {
+            this.gizmoGroup.visible = false;
+            for (const [id, rt] of this.runtimes.entries()) {
+              hiddenObjs.push({
+                obj: rt.uncertaintyEnvelope,
+                prev: rt.uncertaintyEnvelope.visible,
+              });
+              rt.uncertaintyEnvelope.visible = false;
+
+              // Hide speculative unobserved/occluded hypotheses in raw camera sensor passes
+              const st = this.evaluatedStates.get(id);
+              if (
+                st &&
+                (st.epistemicState === 'occluded_inferred' ||
+                  st.epistemicState === 'unobserved')
+              ) {
+                hiddenObjs.push({
+                  obj: rt.visualRoot,
+                  prev: rt.visualRoot.visible,
+                });
+                rt.visualRoot.visible = false;
+              }
+            }
+          },
+          afterSensorPass: () => {
+            this.gizmoGroup.visible = true;
+            for (let i = hiddenObjs.length - 1; i >= 0; i--) {
+              hiddenObjs[i].obj.visible = hiddenObjs[i].prev;
+            }
+          },
+          enterInstanceMaskMaterials: () => {
+            for (const [, rt] of this.runtimes.entries()) {
+              rt.visualRoot.traverse((obj) => {
+                if (obj instanceof THREE.Mesh) {
+                  savedMaterials.push({ mesh: obj, prevMat: obj.material });
+                  obj.material = rt.maskMaterial;
+                }
+              });
+            }
+          },
+          exitInstanceMaskMaterials: () => {
+            for (const item of savedMaterials) {
+              item.mesh.material = item.prevMat;
+            }
+            savedMaterials.length = 0;
+          },
         },
       );
     }

@@ -93,11 +93,12 @@
       <main class="stage-region" id="main-stage">
         <div id="viewport-canvas-host" class="viewport-host"></div>
 
-        <!-- Synchronized Source Video / Layer B Perception Feed -->
+        <!-- Synchronized 3-Window Layer B Perception Stack -->
         <div class="sensor-card" id="sensor-card">
           <div class="sensor-header">
-            <h2 class="sensor-title">Layer B · Source Sensor &amp; Perception</h2>
+            <h2 class="sensor-title">Layer B · Perception Stack</h2>
             <div class="sensor-controls">
+              <span id="sensor-sync-readout" class="sensor-sync-badge">F:0000 · 0.00s</span>
               <button
                 type="button"
                 id="btn-video-audio"
@@ -107,12 +108,6 @@
               >
                 Unmute
               </button>
-              <label for="sensor-mode-select" class="visually-hidden">Sensor overlay mode</label>
-              <select id="sensor-mode-select" class="compact-select">
-                <option value="rgb_hud" selected>RGB + Pose / SAM 2</option>
-                <option value="depth">Depth Anything V2</option>
-                <option value="sam2_masks">SAM 2 Instance Masks</option>
-              </select>
               <button
                 type="button"
                 id="btn-collapse-sensor"
@@ -124,13 +119,50 @@
               </button>
             </div>
           </div>
-          <div class="sensor-body" id="sensor-body">
-            <canvas
-              id="sensor-canvas"
-              class="sensor-canvas"
-              aria-label="Synchronized source camera perception feed"
-            ></canvas>
-            <video id="source-video-el" class="visually-hidden" muted playsinline preload="auto"></video>
+
+          <div class="sensor-stack scroller" id="sensor-body">
+            <figure class="sensor-pane">
+              <figcaption class="sensor-pane-caption">
+                <span class="pane-index">1</span>
+                <span>RGB + Pose / SAM</span>
+                <span id="sensor-kf-badge" class="pane-tag" data-keyframe="true">● KEYFRAME</span>
+              </figcaption>
+              <canvas
+                id="sensor-canvas-rgb"
+                class="sensor-canvas"
+                aria-label="Synchronized RGB video with 3D pose and tracked detections"
+              ></canvas>
+            </figure>
+
+            <figure class="sensor-pane">
+              <figcaption class="sensor-pane-caption">
+                <span class="pane-index">2</span>
+                <span>Depth Anything V2</span>
+                <span class="pane-tag">Metric Disparity</span>
+              </figcaption>
+              <canvas
+                id="sensor-canvas-depth"
+                class="sensor-canvas"
+                aria-label="Synchronized Depth Anything V2 map"
+              ></canvas>
+            </figure>
+
+            <figure class="sensor-pane">
+              <figcaption class="sensor-pane-caption">
+                <span class="pane-index">3</span>
+                <span>SAM 2 Instance Masks</span>
+                <span class="pane-tag">Segmented IDs</span>
+              </figcaption>
+              <canvas
+                id="sensor-canvas-masks"
+                class="sensor-canvas"
+                aria-label="Synchronized SAM 2 instance segmentation masks"
+              ></canvas>
+            </figure>
+
+            <video id="source-video-rgb" class="visually-hidden" muted playsinline preload="auto"></video>
+            <video id="source-video-depth" class="visually-hidden" muted playsinline preload="auto"></video>
+            <video id="source-video-masks" class="visually-hidden" muted playsinline preload="auto"></video>
           </div>
         </div>
 

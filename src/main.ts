@@ -351,6 +351,7 @@ function renderEntityInspector(entityId: string | null): void {
           <option value="L1" ${lodOverride === 'L1' ? 'selected' : ''}>L1 · Primitives</option>
           <option value="L2" ${lodOverride === 'L2' ? 'selected' : ''}>L2 · Procedural</option>
           <option value="L3" ${lodOverride === 'L3' ? 'selected' : ''}>L3 · Dense Mesh</option>
+          <option value="L4" ${lodOverride === 'L4' ? 'selected' : ''}>L4 · Hybrid Skinned</option>
         </select>
       </div>
     </div>
@@ -634,6 +635,19 @@ function renderManifestIrPreview(selectedEntityId: string | null): void {
           ? {
               vertices: `[${selected.representations.reconstructed_mesh.vertices.length} vertices]`,
               faces: `[${selected.representations.reconstructed_mesh.faces.length} triangles]`,
+              skinned_to_keypoints: Boolean(
+                selected.representations.reconstructed_mesh.ref_keypoints_3d,
+              ),
+            }
+          : undefined,
+        hybrid_mesh: selected.representations.hybrid_mesh
+          ? {
+              vertices: `[${selected.representations.hybrid_mesh.vertices.length} vertices]`,
+              faces: `[${selected.representations.hybrid_mesh.faces.length} triangles]`,
+              skinning: selected.representations.hybrid_mesh.skin_indices
+                ? '13-bone LBS'
+                : 'static',
+              projective_tex: selected.representations.hybrid_mesh.projective_tex,
             }
           : undefined,
       }
@@ -651,6 +665,7 @@ function renderManifestIrPreview(selectedEntityId: string | null): void {
     scene_id: manifest.scene_id,
     source_media: {
       uri: manifest.source_media.uri,
+      bg_plate_uri: manifest.source_media.bg_plate_uri,
       duration: manifest.source_media.duration,
       fps: manifest.source_media.fps,
       resolution: manifest.source_media.resolution,
@@ -854,6 +869,13 @@ function applyLoadedManifest(manifest: SceneReconstructionManifest): void {
   document.title = `${manifest.title} | Visual-to-World Compiler`;
   timelineSlider.max = String(manifest.source_media.duration);
   syncRangeSlider(timelineSlider);
+
+  // Automatically default to L4 Hybrid Skinned & Textured when hybrid_mesh is compiled
+  const hasHybrid = manifest.entities.some((e) => Boolean(e.representations.hybrid_mesh));
+  const preferredDefaultLod: LodLevel = hasHybrid ? 'L4' : 'L2';
+  lodSelect.value = preferredDefaultLod;
+  stage.setGlobalLodQuiet(preferredDefaultLod);
+
   renderKeyframeTicks(manifest);
   renderSceneGraph(manifest);
   renderEpistemicAudit(manifest);

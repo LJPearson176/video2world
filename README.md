@@ -2,7 +2,7 @@
 
 **Pixels → Structured Observations → Spatial-Temporal Graph (SRM v0.1) → Procedural Geometry → Interactive Three.js Simulation**
 
-`video2world` is a Universal Visual-to-World Compiler. It decouples visual perception models (`Depth Anything V2`, `Keypoint R-CNN`, with `SAM 2`, `MonST3R`, `TAPNext++`, `DINOv2` as planned replacements) from 3D polygon synthesis via a canonical **Scene Reconstruction Manifest (`SRM v0.1`)** intermediate representation. Rather than forcing raw pixel observations into disconnected per-frame triangle soups, it compiles persistent world entities, multi-level procedural geometry (`Points` · `L0`–`L3`), and explicit epistemic uncertainty intervals.
+`video2world` is a Universal Visual-to-World Compiler. It decouples visual perception models (`Depth Anything V2`, `Keypoint R-CNN`, with `SAM 2`, `MonST3R`, `TAPNext++`, `DINOv2` as planned replacements) from 3D polygon synthesis via a canonical **Scene Reconstruction Manifest (`SRM v0.1`)** intermediate representation. Rather than forcing raw pixel observations into disconnected per-frame triangle soups, it compiles persistent world entities, multi-level procedural and hybrid geometry (`Points` · `L0`–`L4`), and explicit epistemic uncertainty intervals.
 
 The original design prompt is preserved in [origin_prompt.md](origin_prompt.md).
 
@@ -32,11 +32,11 @@ npm run ingest -- /path/to/clip.mp4 --scene-id my_clip --out public/scenes/my_cl
 
 | Subsystem | Path | Responsibility |
 | --- | --- | --- |
-| **Canonical IR Schema** | `schema/srm.v0.1.schema.json`, `src/schema/srm.ts` | JSON Schema (Draft 2020-12) + TypeScript/Zod runtime validator for metric coordinates, camera intrinsics/extrinsics, multi-LOD representations, and epistemic provenance. |
+| **Canonical IR Schema** | `schema/srm.v0.1.schema.json`, `src/schema/srm.ts` | JSON Schema (Draft 2020-12) + TypeScript/Zod runtime validator for metric coordinates, camera intrinsics/extrinsics, multi-LOD representations (`Points`, `L0`–`L4`), and epistemic provenance. |
 | **Layer B Observations** | `compiler/v2w_compiler/observations.py` | `FrameObservation`, `CameraObservation`, and `TrackedObjectObservation` contracts isolating CV models from mesh generation. |
 | **Layer C/D Temporal Compiler** | `compiler/v2w_compiler/manifest.py`, `src/timeline/evaluator.ts` | Compiles frame observations into persistent world tracks $T_i(t) \in SE(3)$, automatically detecting foreground occlusions and frustum exits and synthesizing Brownian-bridge positional uncertainty ($\sigma_{xyz}(t)$). |
-| **Layer E Procedural Generators** | `src/generators/` | Live abstraction switching across **Observed Point Clouds**, **L0 Bounding Boxes**, **L1 Primitives**, **L2 Category Procedural Geometry** (walls, fluted piers, chairs, tables, trees, articulated humanoids, wheeled rovers), and **L3 Dense Reconstructed Meshes** without re-running perception. |
-| **Layer F Three.js Workbench** | `src/viewer/WorldStage.ts`, `src/viewer/ReferenceFeed.ts`, `src/main.ts` | Synchronized source sensor feed (`RGB + SAM 2 / TAPNext`, `Depth Anything V2`, `SAM 2 Masks`), orbit vs. source-camera POV, live parametric editing, epistemic audit ledger, and binary `.glb` export. |
+| **Layer E Procedural & Hybrid Generators** | `src/generators/` | Live abstraction switching across **Observed Point Clouds**, **L0 Bounding Boxes**, **L1 Primitives**, **L2 Silhouette-Profiled Procedural Geometry**, **L3 Spike-Free Dense Reconstructed Meshes**, and **L4 Hybrid Skinned & Camera-Projected Meshes** (watertight 360° 13-bone LBS anatomy sculpted by Depth Anything V2 front relief + live video / inpainted background-plate projection). |
+| **Layer F Three.js Workbench** | `src/viewer/WorldStage.ts`, `src/viewer/ReferenceFeed.ts`, `src/main.ts` | Synchronized 3-window Layer B perception stack (`RGB + Pose / SAM`, `Depth Anything V2`, `SAM 2 Instance Masks`), orbit vs. source-camera POV, live parametric editing, epistemic audit ledger, and binary `.glb` export. |
 
 ## Epistemic Reconstruction Principles
 

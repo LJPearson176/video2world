@@ -63,6 +63,8 @@
         "uri": { "type": "string" },
         "depth_uri": { "type": "string" },
         "masks_uri": { "type": "string" },
+        "bg_plate_uri": { "type": "string" },
+        "ref_time": { "type": "number", "minimum": 0 },
         "duration": { "type": "number", "exclusiveMinimum": 0 },
         "fps": { "type": "number", "exclusiveMinimum": 0 },
         "resolution": {
@@ -237,7 +239,7 @@
           "type": "object",
           "required": ["preferred_lod", "procedural", "point_cloud"],
           "properties": {
-            "preferred_lod": { "type": "string", "enum": ["L0", "L1", "L2", "L3"] },
+            "preferred_lod": { "type": "string", "enum": ["L0", "L1", "L2", "L3", "L4"] },
             "procedural": {
               "type": "object",
               "required": ["generator", "parameters"],
@@ -309,6 +311,70 @@
                 "vertex_colors": {
                   "type": "array",
                   "items": { "$ref": "#/$defs/vec3" }
+                },
+                "ref_keypoints_3d": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "minItems": 4,
+                    "maxItems": 4
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "hybrid_mesh": {
+              "type": "object",
+              "required": ["vertices", "faces"],
+              "properties": {
+                "vertices": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/vec3" }
+                },
+                "faces": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "type": "integer", "minimum": 0 },
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                },
+                "vertex_colors": {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/vec3" }
+                },
+                "skin_indices": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "type": "integer", "minimum": 0 },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "skin_weights": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "ref_keypoints_3d": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "minItems": 4,
+                    "maxItems": 4
+                  }
+                },
+                "projective_tex": {
+                  "type": "string",
+                  "enum": ["dynamic_video", "static_bg_plate", "none"]
                 }
               },
               "additionalProperties": false

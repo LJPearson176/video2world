@@ -204,11 +204,17 @@ export function buildObservedPointCloudFromGroup(
 
 /**
  * Builds a vertex-colored Three.js mesh directly from Depth Anything V2 + RGB
- * triangulated surface observations (`reconstructed_mesh`).
+ * triangulated surface observations (`reconstructed_mesh`), optionally attaching
+ * 13-bone LBS articulation when `ref_keypoints_3d` is available.
  */
 export function buildReconstructedMeshFromData(
   entity: ReconstructedEntity,
-): THREE.Group | null {
+  createSkinRig?: (
+    geom: THREE.BufferGeometry,
+    restPositions: Float32Array,
+    refKps: NonNullable<NonNullable<ReconstructedEntity['representations']['reconstructed_mesh']>['ref_keypoints_3d']>,
+  ) => import('./types').ArticulationRig,
+): { root: THREE.Group; rig?: import('./types').ArticulationRig } | null {
   const rm = entity.representations.reconstructed_mesh;
   if (!rm || rm.vertices.length < 3 || rm.faces.length < 1) {
     return null;
@@ -222,6 +228,7 @@ export function buildReconstructedMeshFromData(
     positions[i * 3 + 1] = rm.vertices[i][1];
     positions[i * 3 + 2] = rm.vertices[i][2];
   }
+  const restPositions = positions.slice();
 
   const indices = new Uint32Array(rm.faces.length * 3);
   for (let f = 0; f < rm.faces.length; f++) {
@@ -263,7 +270,100 @@ export function buildReconstructedMeshFromData(
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   group.add(mesh);
-  return group;
+
+  const rig =
+    createSkinRig && rm.ref_keypoints_3d && rm.ref_keypoints_3d.length >= 17
+      ? createSkinRig(geom, restPositions, rm.ref_keypoints_3d)
+      : undefined;
+
+  return { root: group, rig };
+}
+
+/**
+ * Builds an L4 Hybrid Skinned & Camera-Projected Three.js mesh (`hybrid_mesh`),
+ * combining closed 360-degree 13-bone LBS anatomy + Depth Anything V2 front relief
+ * + live video / clean background plate projective texturing.
+ */
+export function buildHybridMeshFromData(
+  entity: ReconstructedEntity,
+  hooks: {
+    createSkinRig: typeof import('./skinning').createKeypointSkinnedMeshRig;
+    applyProjectiveShader: typeof import('./skinning').applyProjectiveCameraShader;
+  },
+): { root: THREE.Group; rig?: import('./types').ArticulationRig } | null {
+  const hm = entity.representations.hybrid_mesh;
+  if (!hm || hm.vertices.length < 3 || hm.faces.length < 1) {
+    return null;
+  }
+
+  const group = new THREE.Group();
+  const nVerts = hm.vertices.length;
+  const positions = new Float32Array(nVerts * 3);
+  for (let i = 0; i < nVerts; i++) {
+    positions[i * 3] = hm.vertices[i][0];
+    positions[i * 3 + 1] = hm.vertices[i][1];
+    positions[i * 3 + 2] = hm.vertices[i][2];
+  }
+  const restPositions = positions.slice();
+
+  const indices = new Uint32Array(hm.faces.length * 3);
+  for (let f = 0; f < hm.faces.length; f++) {
+    indices[f * 3] = hm.faces[f][0];
+    indices[f * 3 + 1] = hm.faces[f][1];
+    indices[f * 3 + 2] = hm.faces[f][2];
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setIndex(new THREE.BufferAttribute(indices, 1));
+
+  const hasVertexColors =
+    Boolean(hm.vertex_colors) && hm.vertex_colors!.length === nVerts;
+  if (hasVertexColors && hm.vertex_colors) {
+    const colors = new Float32Array(nVerts * 3);
+    for (let i = 0; i < nVerts; i++) {
+      colors[i * 3] = hm.vertex_colors[i][0];
+      colors[i * 3 + 1] = hm.vertex_colors[i][1];
+      colors[i * 3 + 2] = hm.vertex_colors[i][2];
+    }
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+  geom.computeVertexNormals();
+
+  const isClosedCharacter = hm.projective_tex === 'dynamic_video';
+  const mat = new THREE.MeshStandardMaterial({
+    color: hasVertexColors ? 0xffffff : new THREE.Color(entity.material.base_color),
+    vertexColors: hasVertexColors,
+    roughness: entity.material.roughness,
+    metalness: entity.material.metalness,
+    side: isClosedCharacter ? THREE.FrontSide : THREE.DoubleSide,
+  });
+  mat.userData.baseColorHex = hasVertexColors
+    ? 0xffffff
+    : new THREE.Color(entity.material.base_color).getHex();
+  mat.userData.hasVertexColors = hasVertexColors;
+
+  if (hm.projective_tex && hm.projective_tex !== 'none') {
+    hooks.applyProjectiveShader(mat, hm.projective_tex);
+  }
+
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  group.add(mesh);
+
+  const rig =
+    hm.ref_keypoints_3d && hm.ref_keypoints_3d.length >= 17
+      ? hooks.createSkinRig(
+          geom,
+          restPositions,
+          hm.ref_keypoints_3d,
+          hm.skin_indices as Array<[number, number]> | undefined,
+          hm.skin_weights as Array<[number, number]> | undefined,
+        )
+      : undefined;
+
+  return { root: group, rig };
 }
 
 export function buildL0BoundingVolume(entity: ReconstructedEntity): THREE.Group {

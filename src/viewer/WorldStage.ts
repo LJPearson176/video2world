@@ -9,6 +9,10 @@ import {
 } from '../generators/evidence';
 import { buildEntityRepresentation } from '../generators/registry';
 import type {
+  ProjectiveShaderUniforms,
+  ProjectiveTexMode,
+} from '../generators/skinning';
+import type {
   ArticulationRig,
   OcclusionPolicy,
   ShadingMode,
@@ -90,6 +94,14 @@ export class WorldStage {
   private runtimes = new Map<string, EntityRuntime>();
   private evaluatedStates = new Map<string, EvaluatedEntityState>();
   private currentCameraState: EvaluatedCameraState | null = null;
+
+  private readonly textureLoader = new THREE.TextureLoader();
+  private liveVideoTexture: THREE.VideoTexture | null = null;
+  private bgPlateTexture: THREE.Texture | null = null;
+  private bgPlateLoaded = false;
+  private readonly refCamera = new THREE.PerspectiveCamera(50, 16 / 9, 0.15, 75);
+  private readonly refViewProj = new THREE.Matrix4();
+  private readonly liveViewProj = new THREE.Matrix4();
 
   private globalLod: LodLevel = 'L2';
   private shadingMode: ShadingMode = 'material';
@@ -215,6 +227,16 @@ export class WorldStage {
 
   public attachReferenceFeed(feed: ReferenceFeed): void {
     this.referenceFeed = feed;
+    if (this.liveVideoTexture) {
+      this.liveVideoTexture.dispose();
+    }
+    const vidEl = feed.getRgbVideoElement();
+    const vTex = new THREE.VideoTexture(vidEl);
+    vTex.colorSpace = THREE.SRGBColorSpace;
+    vTex.minFilter = THREE.LinearFilter;
+    vTex.magFilter = THREE.LinearFilter;
+    vTex.generateMipmaps = false;
+    this.liveVideoTexture = vTex;
   }
 
   private applyThemeBackdrop(isDark: boolean): void {
@@ -283,6 +305,41 @@ export class WorldStage {
     this.sourceCamera.near = intr.near;
     this.sourceCamera.far = intr.far;
     this.sourceCamera.updateProjectionMatrix();
+
+    // Configure static background-plate reference camera at ref_time
+    this.refCamera.fov = intr.fov_y_deg;
+    this.refCamera.aspect = intr.aspect;
+    this.refCamera.near = intr.near;
+    this.refCamera.far = intr.far;
+    this.refCamera.updateProjectionMatrix();
+    const refCamState = evaluateCameraAtTime(
+      manifest.camera.trajectory,
+      manifest.source_media.ref_time ?? 0,
+    );
+    this.refCamera.position.copy(refCamState.position);
+    this.refCamera.quaternion.copy(refCamState.quaternion);
+    this.refCamera.updateMatrixWorld(true);
+    this.refViewProj.multiplyMatrices(
+      this.refCamera.projectionMatrix,
+      this.refCamera.matrixWorldInverse,
+    );
+
+    // Load foreground-free inpainted background plate for static L4 projection
+    if (this.bgPlateTexture) {
+      this.bgPlateTexture.dispose();
+      this.bgPlateTexture = null;
+    }
+    this.bgPlateLoaded = false;
+    const bgPlateUri = manifest.source_media.bg_plate_uri;
+    if (bgPlateUri) {
+      this.bgPlateTexture = this.textureLoader.load(bgPlateUri, (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        this.bgPlateLoaded = true;
+      });
+    }
 
     for (const entity of manifest.entities) {
       this.createEntityRuntime(entity);
@@ -533,6 +590,10 @@ export class WorldStage {
     this.rebuildAllEntities();
   }
 
+  public setGlobalLodQuiet(lod: LodLevel): void {
+    this.globalLod = lod;
+  }
+
   public getGlobalLod(): LodLevel {
     return this.globalLod;
   }
@@ -596,6 +657,9 @@ export class WorldStage {
     const dur = this.manifest?.source_media.duration ?? 16;
     this.currentTime = THREE.MathUtils.clamp(time, 0, dur);
     this.referenceFeed?.syncVideoTime(this.currentTime, this.isPlaying);
+    if (this.liveVideoTexture) {
+      this.liveVideoTexture.needsUpdate = true;
+    }
     this.evaluateAtCurrentTime();
   }
 
@@ -640,7 +704,7 @@ export class WorldStage {
   public evaluateAtCurrentTime(): void {
     if (!this.manifest) return;
 
-    // 1. Evaluate source camera pose
+    // 1. Evaluate source camera pose & live projective ViewProj matrix
     const camState = evaluateCameraAtTime(
       this.manifest.camera.trajectory,
       this.currentTime,
@@ -648,6 +712,12 @@ export class WorldStage {
     this.currentCameraState = camState;
     this.sourceCamera.position.copy(camState.position);
     this.sourceCamera.quaternion.copy(camState.quaternion);
+    this.sourceCamera.updateMatrixWorld(true);
+    this.liveViewProj.multiplyMatrices(
+      this.sourceCamera.projectionMatrix,
+      this.sourceCamera.matrixWorldInverse,
+    );
+
     this.cameraRigGizmo.position.copy(camState.position);
     this.cameraRigGizmo.quaternion.copy(camState.quaternion);
     this.cameraRigGizmo.visible =
@@ -695,8 +765,68 @@ export class WorldStage {
       );
     }
 
+    this.syncProjectiveUniforms();
     this.updateSelectionHighlight();
     this.onTimeTick?.(this.currentTime, this.evaluatedStates, this.getStageStats());
+  }
+
+  private syncProjectiveUniforms(): void {
+    const allowProj = this.shadingMode === 'material';
+    const rgbEl = this.referenceFeed?.getRgbVideoElement();
+    const videoReady = Boolean(
+      allowProj &&
+        this.referenceFeed?.hasVideo() &&
+        rgbEl &&
+        rgbEl.readyState >= 2 &&
+        this.liveVideoTexture,
+    );
+    if (videoReady && this.liveVideoTexture) {
+      this.liveVideoTexture.needsUpdate = true;
+    }
+
+    const plateReady = Boolean(allowProj && this.bgPlateLoaded && this.bgPlateTexture);
+
+    for (const [id, rt] of this.runtimes.entries()) {
+      const st = this.evaluatedStates.get(id);
+      const isSpec =
+        st?.epistemicState === 'occluded_inferred' ||
+        st?.epistemicState === 'unobserved';
+
+      rt.visualRoot.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || !(obj.material instanceof THREE.MeshStandardMaterial)) {
+          return;
+        }
+        const mat = obj.material;
+        const projMode = mat.userData.projectiveMode as ProjectiveTexMode | undefined;
+        const uniforms = mat.userData.projectiveUniforms as ProjectiveShaderUniforms | undefined;
+        if (!projMode || projMode === 'none' || !uniforms) return;
+
+        if (!allowProj || isSpec) {
+          uniforms.uProjStrength.value = 0.0;
+          return;
+        }
+
+        if (projMode === 'dynamic_video') {
+          if (videoReady && this.liveVideoTexture) {
+            uniforms.uProjTex.value = this.liveVideoTexture;
+            uniforms.uProjViewProj.value.copy(this.liveViewProj);
+            uniforms.uProjCamPos.value.copy(this.sourceCamera.position);
+            uniforms.uProjStrength.value = 0.92;
+          } else {
+            uniforms.uProjStrength.value = 0.0;
+          }
+        } else if (projMode === 'static_bg_plate') {
+          if (plateReady && this.bgPlateTexture) {
+            uniforms.uProjTex.value = this.bgPlateTexture;
+            uniforms.uProjViewProj.value.copy(this.refViewProj);
+            uniforms.uProjCamPos.value.copy(this.refCamera.position);
+            uniforms.uProjStrength.value = 0.88;
+          } else {
+            uniforms.uProjStrength.value = 0.0;
+          }
+        }
+      });
+    }
   }
 
   private applyEntityShading(
@@ -774,6 +904,8 @@ export class WorldStage {
       const dur = this.manifest.source_media.duration;
       this.currentTime = (this.currentTime + dt * this.playbackSpeed) % dur;
       this.evaluateAtCurrentTime();
+    } else if (this.manifest) {
+      this.syncProjectiveUniforms();
     }
 
     if (this.cameraViewMode === 'free_orbit') {

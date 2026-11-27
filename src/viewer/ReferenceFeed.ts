@@ -209,6 +209,10 @@ export class ReferenceFeed {
     return this.hasRgbVideo;
   }
 
+  public getRgbVideoElement(): HTMLVideoElement {
+    return this.videoRgb;
+  }
+
   public setMuted(muted: boolean): void {
     this.videoRgb.muted = muted;
   }

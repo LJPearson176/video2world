@@ -42,7 +42,14 @@ function buildKeypointDrivenHumanoid(
   const limbThickness = numParam(params, 'limbThickness', 0.048);
   const headRadius = numParam(params, 'headRadius', 0.125);
   const earScale = numParam(params, 'earScale', 1.0);
-  const torsoDepth = numParam(params, 'torsoDepth', 0.21);
+  const torsoDepth = numParam(params, 'torsoDepth', 0.24);
+  const chestRadiusX = numParam(params, 'chestRadiusX', 0.19);
+  const chestRadiusZ = numParam(params, 'chestRadiusZ', torsoDepth * 0.5);
+  const waistRadiusX = numParam(params, 'waistRadiusX', chestRadiusX * 0.74);
+  const upperArmRadius = numParam(params, 'upperArmRadius', limbThickness * 1.04);
+  const forearmRadius = numParam(params, 'forearmRadius', limbThickness * 0.84);
+  const thighRadius = numParam(params, 'thighRadius', limbThickness * 1.26);
+  const shinRadius = numParam(params, 'shinRadius', limbThickness * 0.96);
 
   const skinMat = createEntityMaterial(entity, 1.05);
   const muscleMat = createEntityMaterial(entity, 0.88);
@@ -54,9 +61,12 @@ function buildKeypointDrivenHumanoid(
   });
   eyeMat.userData.baseColorHex = 0xcbe5f6;
 
-  const radialSegs = opts.lod === 'L3' ? 14 : 8;
-  // Unit-height cylinder/capsule geometry scaled dynamically between tracked 3D joints
-  const unitLimbGeom = new THREE.CylinderGeometry(0.46, 0.38, 1.0, radialSegs);
+  const highDetail = opts.lod === 'L3' || opts.lod === 'L4';
+  const radialSegs = highDetail ? 16 : 10;
+  // Unit-height tapered limb & ribcage geometries scaled dynamically between tracked 3D joints
+  const unitLimbGeom = new THREE.CylinderGeometry(0.40, 0.50, 1.0, radialSegs);
+  const waistRatio = THREE.MathUtils.clamp(waistRadiusX / Math.max(0.08, chestRadiusX), 0.58, 0.92);
+  const unitRibcageGeom = new THREE.CylinderGeometry(0.50, 0.50 * waistRatio, 1.0, radialSegs + 4);
   const jointGeom = new THREE.SphereGeometry(1.0, radialSegs, Math.max(6, radialSegs - 2));
 
   // Anatomical head group (oriented dynamically from nose + eyes + ears)
@@ -75,7 +85,7 @@ function buildKeypointDrivenHumanoid(
     muscleMat,
   );
   jaw.position.set(0, -headRadius * 0.42, headRadius * 0.22);
-  jaw.scale.set(0.82, 0.78, 0.85);
+  jaw.scale.set(0.8, 0.78, 0.86);
   headGroup.add(jaw);
 
   // Expressive eyes on +Z face
@@ -106,25 +116,25 @@ function buildKeypointDrivenHumanoid(
   }
   root.add(headGroup);
 
-  // Spine / ribcage / pelvis
+  // Spine / tapered ribcage / pelvis / clavicle
   const neckSeg = new THREE.Mesh(unitLimbGeom, skinMat);
-  const ribcage = new THREE.Mesh(unitLimbGeom, skinMat);
+  const ribcage = new THREE.Mesh(unitRibcageGeom, skinMat);
   const pelvis = new THREE.Mesh(unitLimbGeom, darkMat);
   const clavicle = new THREE.Mesh(unitLimbGeom, muscleMat);
   ribcage.castShadow = true;
   pelvis.castShadow = true;
   root.add(neckSeg, ribcage, pelvis, clavicle);
 
-  // 8 limb segments (upper/lower arms, thighs/shins) + 2 hands + 2 feet + joint spheres
+  // 8 silhouette-profiled limb segments
   const bonePairs: Array<[number, number, number]> = [
-    [5, 7, limbThickness * 1.05], // L upper arm
-    [7, 9, limbThickness * 0.88], // L forearm
-    [6, 8, limbThickness * 1.05], // R upper arm
-    [8, 10, limbThickness * 0.88], // R forearm
-    [11, 13, limbThickness * 1.28], // L thigh
-    [13, 15, limbThickness * 1.02], // L shin
-    [12, 14, limbThickness * 1.28], // R thigh
-    [14, 16, limbThickness * 1.02], // R shin
+    [5, 7, upperArmRadius], // L upper arm
+    [7, 9, forearmRadius],  // L forearm
+    [6, 8, upperArmRadius], // R upper arm
+    [8, 10, forearmRadius], // R forearm
+    [11, 13, thighRadius],  // L thigh
+    [13, 15, shinRadius],   // L shin
+    [12, 14, thighRadius],  // R thigh
+    [14, 16, shinRadius],   // R shin
   ];
 
   const boneMeshes = bonePairs.map(() => {
@@ -134,10 +144,29 @@ function buildKeypointDrivenHumanoid(
     return m;
   });
 
+  // Sculpted hand & foot extremity pads extending past wrists/ankles
+  const extremityPairs: Array<[number, number, number, number]> = [
+    [7, 9, forearmRadius * 1.15, 0.075],  // L hand
+    [8, 10, forearmRadius * 1.15, 0.075], // R hand
+    [13, 15, shinRadius * 1.22, 0.095],   // L foot
+    [14, 16, shinRadius * 1.22, 0.095],   // R foot
+  ];
+  const extremityMeshes = extremityPairs.map(() => {
+    const m = new THREE.Mesh(jointGeom, muscleMat);
+    m.castShadow = true;
+    root.add(m);
+    return m;
+  });
+
   const jointIndices = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
   const jointMeshes = jointIndices.map((jIdx) => {
     const m = new THREE.Mesh(jointGeom, jIdx === 11 || jIdx === 12 ? darkMat : muscleMat);
-    const r = jIdx === 9 || jIdx === 10 ? limbThickness * 0.95 : limbThickness * 0.92;
+    let r = upperArmRadius * 0.92;
+    if (jIdx === 7 || jIdx === 8) r = forearmRadius * 1.02;
+    else if (jIdx === 9 || jIdx === 10) r = forearmRadius * 0.88;
+    else if (jIdx === 11 || jIdx === 12) r = thighRadius * 0.98;
+    else if (jIdx === 13 || jIdx === 14) r = shinRadius * 1.05;
+    else if (jIdx === 15 || jIdx === 16) r = shinRadius * 0.92;
     m.scale.setScalar(r);
     m.castShadow = true;
     root.add(m);
@@ -151,6 +180,7 @@ function buildKeypointDrivenHumanoid(
   const earRightToLeft = new THREE.Vector3();
   const headFwd = new THREE.Vector3();
   const headUp = new THREE.Vector3();
+  const extTip = new THREE.Vector3();
   const rotMat = new THREE.Matrix4();
 
   const rig: ArticulationRig = {
@@ -163,7 +193,6 @@ function buildKeypointDrivenHumanoid(
       midShoulder.addVectors(pts[5], pts[6]).multiplyScalar(0.5);
       midHip.addVectors(pts[11], pts[12]).multiplyScalar(0.5);
 
-      // Head center & 3D orientation from ears/eyes + nose
       headCenter
         .copy(pts[3])
         .add(pts[4])
@@ -171,7 +200,6 @@ function buildKeypointDrivenHumanoid(
         .addScaledVector(pts[0], 0.3);
       headGroup.position.copy(headCenter);
 
-      // Right-to-left vector (+X in head local frame: right_ear(4) -> left_ear(3))
       earRightToLeft.subVectors(pts[3], pts[4]);
       if (earRightToLeft.lengthSq() < 1e-4) {
         earRightToLeft.subVectors(pts[5], pts[6]);
@@ -190,18 +218,27 @@ function buildKeypointDrivenHumanoid(
       rotMat.makeBasis(orthoRight, headUp, headFwd);
       headGroup.quaternion.setFromRotationMatrix(rotMat);
 
-      // Torso, neck, clavicle, pelvis
-      alignSegmentBetween(neckSeg, midShoulder, headCenter, limbThickness * 0.95, limbThickness * 0.95);
-      const shoulderSpan = Math.max(0.24, pts[5].distanceTo(pts[6]) * 0.82);
-      alignSegmentBetween(ribcage, midHip, midShoulder, shoulderSpan * 0.5, torsoDepth * 0.55);
-      alignSegmentBetween(clavicle, pts[6], pts[5], limbThickness * 0.9, limbThickness * 0.9);
-      alignSegmentBetween(pelvis, pts[12], pts[11], limbThickness * 1.35, torsoDepth * 0.52);
+      // Torso, neck, clavicle, pelvis profiled to measured silhouette
+      alignSegmentBetween(neckSeg, midShoulder, headCenter, headRadius * 0.42, headRadius * 0.38);
+      const dynChestRx = Math.max(chestRadiusX * 0.85, pts[5].distanceTo(pts[6]) * 0.48);
+      alignSegmentBetween(ribcage, midHip, midShoulder, dynChestRx, chestRadiusZ);
+      alignSegmentBetween(clavicle, pts[6], pts[5], upperArmRadius * 0.92, upperArmRadius * 0.92);
+      alignSegmentBetween(pelvis, pts[12], pts[11], waistRadiusX * 0.62, chestRadiusZ * 0.82);
 
       for (let b = 0; b < bonePairs.length; b++) {
         const [iA, iB, rad] = bonePairs[b];
         _vStart.copy(pts[iA]);
         _vEnd.copy(pts[iB]);
-        alignSegmentBetween(boneMeshes[b], _vStart, _vEnd, rad, rad);
+        alignSegmentBetween(boneMeshes[b], _vStart, _vEnd, rad, rad * 0.94);
+      }
+
+      for (let e = 0; e < extremityPairs.length; e++) {
+        const [iMid, iDist, radW, extLen] = extremityPairs[e];
+        _vDir.subVectors(pts[iDist], pts[iMid]);
+        if (_vDir.lengthSq() > 1e-5) _vDir.normalize();
+        else _vDir.set(0, -1, 0);
+        extTip.copy(pts[iDist]).addScaledVector(_vDir, extLen);
+        alignSegmentBetween(extremityMeshes[e], pts[iDist], extTip, radW * 0.52, radW * 0.32);
       }
 
       for (let k = 0; k < jointIndices.length; k++) {

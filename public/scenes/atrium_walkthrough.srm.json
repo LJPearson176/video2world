@@ -3,7 +3,7 @@
   "scene_id": "atrium_walkthrough_001",
   "title": "Courtyard Atrium Walkthrough \u2014 Occlusion & Epistemic Benchmark",
   "description": "16.0s handheld capture of an architectural courtyard with two moving pedestrians and an autonomous delivery rover. Demonstrates persistent metric scene graph compilation, L0-L3 procedural abstraction switching, foreground pier occlusion (person_001), and frustum exit tracking (vehicle_001).",
-  "compiled_at": "2026-11-27T16:36:49Z",
+  "compiled_at": "2026-11-27T23:34:50Z",
   "coordinate_system": {
     "frame": "world_metric",
     "handedness": "right_handed",

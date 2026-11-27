@@ -16,8 +16,8 @@ export const EpistemicStateSchema = z.enum([
   'unobserved',
 ]);
 
-export const LodLevelSchema = z.enum(['POINTS', 'L0', 'L1', 'L2', 'L3']);
-export const PreferredLodSchema = z.enum(['L0', 'L1', 'L2', 'L3']);
+export const LodLevelSchema = z.enum(['POINTS', 'L0', 'L1', 'L2', 'L3', 'L4']);
+export const PreferredLodSchema = z.enum(['L0', 'L1', 'L2', 'L3', 'L4']);
 
 export const EntityCategorySchema = z.enum([
   'ground',
@@ -96,8 +96,23 @@ export const TransformSampleSchema = z.object({
 
 export const ReconstructedMeshSchema = z.object({
   vertices: z.array(Vec3Schema),
-  faces: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0), z.number().int().min(0)])),
+  faces: z.array(
+    z.tuple([z.number().int().min(0), z.number().int().min(0), z.number().int().min(0)]),
+  ),
   vertex_colors: z.array(Vec3Schema).optional(),
+  ref_keypoints_3d: z.array(Keypoint3DSchema).optional(),
+});
+
+export const HybridMeshSchema = z.object({
+  vertices: z.array(Vec3Schema),
+  faces: z.array(
+    z.tuple([z.number().int().min(0), z.number().int().min(0), z.number().int().min(0)]),
+  ),
+  vertex_colors: z.array(Vec3Schema).optional(),
+  skin_indices: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).optional(),
+  skin_weights: z.array(z.tuple([z.number(), z.number()])).optional(),
+  ref_keypoints_3d: z.array(Keypoint3DSchema).optional(),
+  projective_tex: z.enum(['dynamic_video', 'static_bg_plate', 'none']).optional(),
 });
 
 export const ReconstructedEntitySchema = z.object({
@@ -133,6 +148,7 @@ export const ReconstructedEntitySchema = z.object({
       inline_colors: z.array(Vec3Schema).optional(),
     }),
     reconstructed_mesh: ReconstructedMeshSchema.optional(),
+    hybrid_mesh: HybridMeshSchema.optional(),
     mesh_asset: z
       .object({
         glb_uri: z.string().optional(),
@@ -177,6 +193,8 @@ export const SceneReconstructionManifestSchema = z.object({
     uri: z.string().optional(),
     depth_uri: z.string().optional(),
     masks_uri: z.string().optional(),
+    bg_plate_uri: z.string().optional(),
+    ref_time: z.number().min(0).optional(),
     duration: z.number().positive(),
     fps: z.number().positive(),
     resolution: z.tuple([z.number().int().positive(), z.number().int().positive()]),
@@ -220,6 +238,7 @@ export type UncertaintyRegion = z.infer<typeof UncertaintyRegionSchema>;
 export type EntityEvidence = z.infer<typeof EntityEvidenceSchema>;
 export type TransformSample = z.infer<typeof TransformSampleSchema>;
 export type ReconstructedMesh = z.infer<typeof ReconstructedMeshSchema>;
+export type HybridMesh = z.infer<typeof HybridMeshSchema>;
 export type ReconstructedEntity = z.infer<typeof ReconstructedEntitySchema>;
 export type CameraPoseSample = z.infer<typeof CameraPoseSampleSchema>;
 export type SceneReconstructionManifest = z.infer<typeof SceneReconstructionManifestSchema>;

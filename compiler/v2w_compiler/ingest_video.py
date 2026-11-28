@@ -48,6 +48,38 @@ def gaussian_filter1d_np(arr: np.ndarray, sigma: float, axis: int = 0) -> np.nda
     return np.apply_along_axis(lambda m: np.convolve(m, kernel, mode="valid"), axis=axis, arr=padded)
 
 
+def confidence_weighted_smooth_pose(
+    keypoints_world: np.ndarray,
+    visibility: np.ndarray,
+    sigma: float = 1.8,
+) -> np.ndarray:
+    """Temporally smooth pose joints while giving uncertain detections less influence."""
+    weights = np.clip(visibility, 0.0, 1.0)[..., None]
+    weighted = gaussian_filter1d_np(keypoints_world * weights, sigma=sigma, axis=0)
+    support = gaussian_filter1d_np(weights, sigma=sigma, axis=0)
+    fallback = gaussian_filter1d_np(keypoints_world, sigma=sigma, axis=0)
+    return np.where(support > 1e-4, weighted / np.maximum(support, 1e-4), fallback)
+
+
+def resolve_body_yaw(
+    forward: np.ndarray,
+    nose_direction: np.ndarray,
+    previous_yaw: Optional[float],
+) -> float:
+    """Resolve the shoulder-axis 180° ambiguity without following head turns."""
+    candidate = math.atan2(float(forward[0]), float(forward[2]))
+    if previous_yaw is None:
+        if float(np.dot(forward[[0, 2]], nose_direction[[0, 2]])) < 0.0:
+            candidate += math.pi
+        return candidate
+    alternatives = (candidate, candidate + math.pi)
+    resolved = min(
+        alternatives,
+        key=lambda angle: abs((angle - previous_yaw + math.pi) % (2.0 * math.pi) - math.pi),
+    )
+    return previous_yaw + (resolved - previous_yaw + math.pi) % (2.0 * math.pi) - math.pi
+
+
 def gaussian_filter2d_np(img: np.ndarray, sigma: float) -> np.ndarray:
     return gaussian_filter1d_np(gaussian_filter1d_np(img, sigma, axis=0), sigma, axis=1)
 
@@ -66,6 +98,137 @@ def erode_mask_np(mask: np.ndarray, kernel_size: int = 5) -> np.ndarray:
     pad = kernel_size // 2
     eroded = -F_torch.max_pool2d(-t, kernel_size=kernel_size, stride=1, padding=pad)
     return eroded[0, 0].numpy() > 0.5
+
+
+def dilate_mask_np(mask: np.ndarray, kernel_size: int = 5) -> np.ndarray:
+    t = torch.from_numpy(mask.astype(np.float32))[None, None, :, :]
+    pad = kernel_size // 2
+    dilated = F_torch.max_pool2d(t, kernel_size=kernel_size, stride=1, padding=pad)
+    return dilated[0, 0].numpy() > 0.5
+
+
+def close_and_fill_small_holes_np(mask: np.ndarray, close_kernel: int = 7) -> np.ndarray:
+    """Morphological closing + interior small-pocket fill so character silhouettes have zero pinhole gaps."""
+    t = torch.from_numpy(mask.astype(np.float32))[None, None, :, :]
+    pad = close_kernel // 2
+    closed = -F_torch.max_pool2d(
+        -F_torch.max_pool2d(t, kernel_size=close_kernel, stride=1, padding=pad),
+        kernel_size=close_kernel,
+        stride=1,
+        padding=pad,
+    )
+    out = closed[0, 0].numpy() > 0.5
+    # Fill tiny isolated 0-pockets surrounded on >=3 of 4 cardinal sides within 6px
+    for _ in range(4):
+        up = np.pad(out[:-1, :], ((1, 0), (0, 0)), mode="edge")
+        dn = np.pad(out[1:, :], ((0, 1), (0, 0)), mode="edge")
+        lf = np.pad(out[:, :-1], ((0, 0), (1, 0)), mode="edge")
+        rt = np.pad(out[:, 1:], ((0, 0), (0, 1)), mode="edge")
+        out = out | ((up.astype(np.int8) + dn.astype(np.int8) + lf.astype(np.int8) + rt.astype(np.int8)) >= 3)
+    return out
+
+
+def inpaint_2d_harmonic_np(arr: np.ndarray, hole_mask: np.ndarray, iters: int = 45) -> np.ndarray:
+    """Smooth 2D Laplace/harmonic boundary diffusion across occluded regions without row streaks."""
+    out = arr.copy()
+    if not hole_mask.any():
+        return out
+    valid = ~hole_mask
+    if not valid.any():
+        out.fill(0.0)
+        return out
+    # Seed holes via row interpolation then column interpolation
+    h, w = out.shape[:2]
+    is_3d = out.ndim == 3
+    planes = [out[..., c] for c in range(out.shape[2])] if is_3d else [out]
+    for p in planes:
+        for r in range(h):
+            row = p[r]
+            hm = hole_mask[r]
+            if hm.any() and (~hm).any():
+                row[hm] = np.interp(np.flatnonzero(hm), np.flatnonzero(~hm), row[~hm])
+        still = np.isnan(p) | hole_mask
+        med_v = float(np.nanmedian(p[~hole_mask]))
+        p[np.isnan(p)] = med_v
+        # Harmonic 4-neighbor relaxation inside hole_mask
+        for _ in range(iters):
+            up = np.pad(p[:-1, :], ((1, 0), (0, 0)), mode="edge")
+            dn = np.pad(p[1:, :], ((0, 1), (0, 0)), mode="edge")
+            lf = np.pad(p[:, :-1], ((0, 0), (1, 0)), mode="edge")
+            rt = np.pad(p[:, 1:], ((0, 0), (0, 1)), mode="edge")
+            p[hole_mask] = 0.25 * (up[hole_mask] + dn[hole_mask] + lf[hole_mask] + rt[hole_mask])
+    return np.stack(planes, axis=-1) if is_3d else planes[0]
+
+
+def dilate_foreground_rgb_atlas(
+    rgb_01: np.ndarray, fg_mask: np.ndarray, pad_iters: int = 20
+) -> np.ndarray:
+    """
+    Propagates foreground silhouette boundary colors outward into the background so bilinear
+    UV sampling on subject meshes never bleeds dark background halos onto silhouette rims.
+    """
+    atlas = np.clip(rgb_01.astype(np.float32) * 1.14 + 0.012, 0.0, 1.0)
+    known = fg_mask.copy()
+    if not known.any():
+        return atlas
+    t_rgb = torch.from_numpy(atlas.transpose(2, 0, 1))[None]  # (1, 3, H, W)
+    t_m = torch.from_numpy(known.astype(np.float32))[None, None]  # (1, 1, H, W)
+    kernel = torch.ones((1, 1, 3, 3), dtype=torch.float32)
+    kernel3 = torch.ones((3, 1, 3, 3), dtype=torch.float32)
+    for _ in range(pad_iters):
+        sum_rgb = F_torch.conv2d(t_rgb * t_m, kernel3, padding=1, groups=3)
+        cnt = F_torch.conv2d(t_m, kernel, padding=1)
+        newly = (t_m == 0) & (cnt > 0)
+        if not bool(newly.any()):
+            break
+        avg_rgb = sum_rgb / torch.clamp(cnt, min=1.0)
+        t_rgb = torch.where(newly, avg_rgb, t_rgb)
+        t_m = torch.where(newly, torch.ones_like(t_m), t_m)
+    out = t_rgb[0].numpy().transpose(1, 2, 0)
+    still_bg = (t_m[0, 0].numpy() == 0)
+    if still_bg.any():
+        med_fg = np.median(atlas[fg_mask], axis=0)
+        out[still_bg] = med_fg
+    return np.clip(out, 0.0, 1.0)
+
+
+def keep_skeleton_connected_mask_np(mask: np.ndarray, kps_2d: np.ndarray) -> np.ndarray:
+    """
+    Retains only the connected component(s) of `mask` geodesically reachable from the
+    subject's 2D skeleton keypoints, eliminating detached co-depth rock/wall islands.
+    """
+    if not mask.any():
+        return mask
+    h, w = mask.shape
+    seed = np.zeros((h, w), dtype=np.float32)
+    pts = list(kps_2d[:, :2])
+    pts.append(0.5 * (kps_2d[5, :2] + kps_2d[6, :2]))
+    pts.append(0.5 * (kps_2d[11, :2] + kps_2d[12, :2]))
+    pts.append(0.5 * (pts[-1] + pts[-2]))
+    for px, py in pts:
+        ix = int(np.clip(round(float(px)), 0, w - 1))
+        iy = int(np.clip(round(float(py)), 0, h - 1))
+        seed[max(0, iy - 6) : min(h, iy + 7), max(0, ix - 6) : min(w, ix + 7)] = 1.0
+    mask_f = mask.astype(np.float32)
+    seed *= mask_f
+    if seed.sum() < 1.0:
+        ys, xs = np.where(mask)
+        cx_s = float(0.5 * (kps_2d[5, 0] + kps_2d[6, 0]))
+        cy_s = float(0.5 * (kps_2d[5, 1] + kps_2d[6, 1]))
+        nearest = int(np.argmin((xs - cx_s) ** 2 + (ys - cy_s) ** 2))
+        ny, nx = int(ys[nearest]), int(xs[nearest])
+        seed[max(0, ny - 4) : min(h, ny + 5), max(0, nx - 4) : min(w, nx + 5)] = 1.0
+        seed *= mask_f
+
+    t_mask = torch.from_numpy(mask_f)[None, None]
+    t_cur = torch.from_numpy(seed)[None, None]
+    for _ in range(75):
+        t_next = torch.minimum(t_mask, F_torch.max_pool2d(t_cur, kernel_size=7, stride=1, padding=3))
+        if torch.equal(t_next, t_cur):
+            break
+        t_cur = t_next
+    kept = t_cur[0, 0].numpy() > 0.5
+    return kept if kept.sum() >= 60 else mask
 
 
 def bilateral_depth_filter_np(depth: np.ndarray, sigma_range: float = 0.16) -> np.ndarray:
@@ -430,42 +593,46 @@ def build_grid_mesh_from_mask(
     stride: int,
     max_edge_dist: float,
     cam_pos: Optional[np.ndarray] = None,
-    min_grazing_cos: float = 0.22,
-) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    min_grazing_cos: float = 0.0,
+) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
     """
-    Triangulates a masked image region on a downsampled grid, rejecting depth-gradient
-    cliffs and grazing-angle curtain/spike triangles so silhouettes remain crisp.
-    Returns (vertices_world, faces, vertex_colors_01).
+    Triangulates a masked image region on a regular grid without pre-deleting gradient
+    pixels (eliminating Swiss-cheese holes), emitting smooth 3-corner diagonal silhouette
+    bevels and exact normalized [u, v] texture coordinates.
+    Returns (vertices_world, faces, vertex_colors_01, uvs_01).
     """
-    # Suppress pixels sitting directly on steep depth discontinuities
-    z_coord = world_xyz[..., 2]
-    dz_y = np.zeros_like(z_coord)
-    dz_x = np.zeros_like(z_coord)
-    dz_y[1:, :] = np.abs(z_coord[1:, :] - z_coord[:-1, :])
-    dz_x[:, 1:] = np.abs(z_coord[:, 1:] - z_coord[:, :-1])
-    clean_mask = mask & (np.hypot(dz_x, dz_y) <= max_edge_dist * 0.42)
-
+    full_h, full_w = mask.shape
     sub_xyz = world_xyz[::stride, ::stride]
     sub_rgb = rgb_01[::stride, ::stride]
-    sub_mask = clean_mask[::stride, ::stride]
+    sub_mask = mask[::stride, ::stride]
     gh, gw = sub_mask.shape
 
     vert_idx = np.full((gh, gw), -1, dtype=np.int32)
     verts: List[np.ndarray] = []
     cols: List[np.ndarray] = []
+    uvs: List[List[float]] = []
+
+    denom_w = float(max(1, full_w - 1))
+    denom_h = float(max(1, full_h - 1))
 
     for r in range(gh):
+        py = min(full_h - 1, r * stride)
+        v_coord = 1.0 - (py / denom_h)
         for c in range(gw):
             if sub_mask[r, c]:
+                px = min(full_w - 1, c * stride)
+                u_coord = px / denom_w
                 vert_idx[r, c] = len(verts)
                 verts.append(sub_xyz[r, c])
                 cols.append(sub_rgb[r, c])
+                uvs.append([u_coord, v_coord])
 
     if len(verts) < 6:
         return None
 
     V = np.stack(verts, axis=0)
     C = np.stack(cols, axis=0)
+    UV = np.asarray(uvs, dtype=np.float64)
     faces: List[List[int]] = []
 
     def valid_tri(i0: int, i1: int, i2: int) -> bool:
@@ -496,27 +663,41 @@ def build_grid_mesh_from_mask(
             tr = int(vert_idx[r, c + 1])
             bl = int(vert_idx[r + 1, c])
             br = int(vert_idx[r + 1, c + 1])
-
-            if tl >= 0 and bl >= 0 and tr >= 0 and valid_tri(tl, bl, tr):
-                faces.append([tl, bl, tr])
-            if tr >= 0 and bl >= 0 and br >= 0 and valid_tri(tr, bl, br):
-                faces.append([tr, bl, br])
+            n_present = (tl >= 0) + (tr >= 0) + (bl >= 0) + (br >= 0)
+            if n_present == 4:
+                if valid_tri(tl, bl, tr):
+                    faces.append([tl, bl, tr])
+                if valid_tri(tr, bl, br):
+                    faces.append([tr, bl, br])
+            elif n_present == 3:
+                # Smooth diagonal silhouette bevel when 3 of 4 corners lie inside mask
+                if br < 0 and valid_tri(tl, bl, tr):
+                    faces.append([tl, bl, tr])
+                elif tl < 0 and valid_tri(tr, bl, br):
+                    faces.append([tr, bl, br])
+                elif tr < 0 and valid_tri(tl, bl, br):
+                    faces.append([tl, bl, br])
+                elif bl < 0 and valid_tri(tl, br, tr):
+                    faces.append([tl, br, tr])
 
     if len(faces) < 4:
         return None
 
-    # Remove unreferenced isolated vertices after grazing triangle rejection
     F_arr = np.asarray(faces, dtype=np.int32)
     used = np.unique(F_arr.ravel())
     remap = np.full(len(V), -1, dtype=np.int32)
     remap[used] = np.arange(len(used), dtype=np.int32)
-    return V[used], remap[F_arr], C[used]
+    return V[used], remap[F_arr], C[used], UV[used]
 
 
 def laplacian_smooth_mesh(
-    V: np.ndarray, F: np.ndarray, iterations: int = 2, lam: float = 0.38
+    V: np.ndarray,
+    F: np.ndarray,
+    iterations: int = 2,
+    lam: float = 0.32,
+    locked_pairs: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Cotangent-free uniform Laplacian smoothing preserving volume & connectivity."""
+    """Cotangent-free uniform Laplacian smoothing with optional locked seam vertex pairs."""
     if iterations <= 0 or len(V) == 0 or len(F) == 0:
         return V
     V_out = V.copy()
@@ -531,7 +712,81 @@ def laplacian_smooth_mesh(
         np.add.at(adj_cnt, edges_a, 1.0)
         valid = adj_cnt[:, 0] > 0
         V_out[valid] = (1.0 - lam) * V_out[valid] + lam * (adj_sum[valid] / adj_cnt[valid])
+        if locked_pairs is not None and len(locked_pairs) > 0:
+            mid_seam = 0.5 * (V_out[locked_pairs[:, 0]] + V_out[locked_pairs[:, 1]])
+            V_out[locked_pairs[:, 0]] = mid_seam
+            V_out[locked_pairs[:, 1]] = mid_seam
     return V_out
+
+
+def export_subject_dual_atlas_jpg(
+    rgb_bf: np.ndarray,
+    fg_mask: np.ndarray,
+    out_path: Path,
+) -> None:
+    """
+    Exports a 2-row vertical atlas (W x 2H):
+      - Top half (v in [0.5, 1.0]): Foreground-edge-dilated crisp cinema RGB (front surface).
+      - Bottom half (v in [0.0, 0.5]): Smooth dorsal skin/hair tone harmonically diffused
+        inward from the exact silhouette boundary pixels so front & back meet seamlessly
+        along the silhouette rim without mirroring facial features onto the back of the head!
+    """
+    front_atlas = dilate_foreground_rgb_atlas(rgb_bf, fg_mask, pad_iters=22)
+    clean_fg = close_and_fill_small_holes_np(fg_mask, close_kernel=7)
+    eroded_inner = erode_mask_np(clean_fg, kernel_size=5)
+    if eroded_inner.any():
+        # Harmonically diffuse silhouette rim colors inward across interior of clean_fg
+        dorsal_seed = front_atlas.copy()
+        dorsal_atlas = inpaint_2d_harmonic_np(dorsal_seed, eroded_inner, iters=65)
+        # Slightly shade dorsal interior for natural back/occiput ambient occlusion
+        dorsal_atlas = np.where(eroded_inner[..., None], dorsal_atlas * 0.90, dorsal_atlas)
+    else:
+        dorsal_atlas = front_atlas * 0.92
+    stacked = np.concatenate([front_atlas, np.clip(dorsal_atlas, 0.0, 1.0)], axis=0)
+    Image.fromarray(np.clip(stacked * 255.0, 0, 255).astype(np.uint8)).save(out_path, quality=93)
+
+
+def chamfer_distance_px_np(mask: np.ndarray, pixel_step: float = 2.0) -> np.ndarray:
+    """
+    Fast 2-pass Rosenfeld-Pfaltz (3, 4) Chamfer Euclidean distance transform inside `mask`.
+    Boundary rim cells inside `mask` (touching any False 4-neighbor or image border) get 0.0;
+    interior cells get approximate distance in full-resolution pixels.
+    """
+    h, w = mask.shape
+    if not mask.any():
+        return np.zeros((h, w), dtype=np.float64)
+    # Identify interior cells (strictly surrounded by True 4-neighbors)
+    interior = mask.copy()
+    interior[0, :] = False
+    interior[-1, :] = False
+    interior[:, 0] = False
+    interior[:, -1] = False
+    interior[1:, :] &= mask[:-1, :]
+    interior[:-1, :] &= mask[1:, :]
+    interior[:, 1:] &= mask[:, :-1]
+    interior[:, :-1] &= mask[:, 1:]
+
+    INF = 1e6
+    d = np.where(interior, INF, 0.0)
+    # Forward pass
+    for r in range(1, h):
+        row = d[r]
+        prev = d[r - 1]
+        for c in range(1, w - 1):
+            if interior[r, c]:
+                v = min(row[c], prev[c] + 3.0, row[c - 1] + 3.0, prev[c - 1] + 4.0, prev[c + 1] + 4.0)
+                row[c] = v
+    # Backward pass
+    for r in range(h - 2, -1, -1):
+        row = d[r]
+        nxt = d[r + 1]
+        for c in range(w - 2, 0, -1):
+            if interior[r, c]:
+                v = min(row[c], nxt[c] + 3.0, row[c + 1] + 3.0, nxt[c + 1] + 4.0, nxt[c - 1] + 4.0)
+                row[c] = v
+    # Convert chamfer units (/3) * grid stride -> full-res pixels
+    out = np.where(interior, (d / 3.0) * pixel_step, 0.0)
+    return out
 
 
 def build_closed_hybrid_humanoid_mesh(
@@ -550,11 +805,13 @@ def build_closed_hybrid_humanoid_mesh(
     cy: float,
     anat_radii: Dict[str, float],
     fallback_skin_rgb: np.ndarray,
+    texture_uri: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Synthesizes a watertight 360-degree 13-bone-skinned anatomical mesh at the reference
-    pose (`local_kps`), then fuses observed Depth Anything V2 relief & video albedo onto
-    front-facing vertices while smoothly closing self-occluded sides & dorsal surfaces.
+    Synthesizes a single-piece, 100% watertight 360° volumetric character mesh directly
+    from the subject's full silhouette (`eroded_fg_bf` / `mask_bf`) and bilateral-clamped
+    Depth Anything V2 surface (`clamped_depth_bf`), stitched seamlessly to an inflated
+    anatomical dorsal shell with locked-seam dual-atlas UVs and 13-bone LBS weights.
 
     13 Bone Indices (matching src/generators/skinning.ts):
       0: Head
@@ -567,408 +824,227 @@ def build_closed_hybrid_humanoid_mesh(
       9: L Thigh (11 -> 13),   10: L Shin (13 -> 15)
      11: R Thigh (12 -> 14),   12: R Shin (14 -> 16)
     """
-    verts_list: List[np.ndarray] = []
-    norms_list: List[np.ndarray] = []
-    faces_list: List[np.ndarray] = []
-    skin_idx_list: List[np.ndarray] = []
-    skin_w_list: List[np.ndarray] = []
-    part_tints: List[np.ndarray] = []
-    vert_offset = 0
-
-    def append_part(
-        pv: np.ndarray,
-        pn: np.ndarray,
-        pf: np.ndarray,
-        s_idx: np.ndarray,
-        s_w: np.ndarray,
-        tint: np.ndarray,
-    ) -> None:
-        nonlocal vert_offset
-        verts_list.append(pv)
-        norms_list.append(pn)
-        faces_list.append(pf + vert_offset)
-        skin_idx_list.append(s_idx)
-        skin_w_list.append(s_w)
-        part_tints.append(np.repeat(tint[None, :], len(pv), axis=0))
-        vert_offset += len(pv)
-
-    def orthonormal_ring_basis(tangent: np.ndarray, ref_side: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        t_u = tangent / max(1e-6, float(np.linalg.norm(tangent)))
-        b1 = ref_side - np.dot(ref_side, t_u) * t_u
-        if np.linalg.norm(b1) < 1e-4:
-            fallback = np.array([1.0, 0.0, 0.0]) if abs(t_u[0]) < 0.85 else np.array([0.0, 0.0, 1.0])
-            b1 = np.cross(t_u, fallback)
-        b1 = b1 / max(1e-6, float(np.linalg.norm(b1)))
-        b2 = np.cross(t_u, b1)
-        b2 = b2 / max(1e-6, float(np.linalg.norm(b2)))
-        return b1, b2
-
-    def build_lofted_tube(
-        centers: np.ndarray,
-        radii_a: np.ndarray,
-        radii_b: np.ndarray,
-        ref_side: np.ndarray,
-        bone_pairs: np.ndarray,
-        bone_weights: np.ndarray,
-        n_radial: int = 18,
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        n_rings = len(centers)
-        angles = np.linspace(0.0, 2.0 * math.pi, n_radial, endpoint=False)
-        cos_a = np.cos(angles)
-        sin_a = np.sin(angles)
-
-        ring_verts = []
-        ring_norms = []
-        prev_b1 = ref_side.copy()
-        for r in range(n_rings):
-            if r == 0:
-                tang = centers[1] - centers[0]
-            elif r == n_rings - 1:
-                tang = centers[-1] - centers[-2]
-            else:
-                tang = centers[r + 1] - centers[r - 1]
-            b1, b2 = orthonormal_ring_basis(tang, prev_b1)
-            prev_b1 = b1
-            ra, rb = float(radii_a[r]), float(radii_b[r])
-            pts = (
-                centers[r][None, :]
-                + (cos_a[:, None] * ra) * b1[None, :]
-                + (sin_a[:, None] * rb) * b2[None, :]
-            )
-            nrms = cos_a[:, None] * b1[None, :] + sin_a[:, None] * b2[None, :]
-            nrms /= np.maximum(1e-6, np.linalg.norm(nrms, axis=1, keepdims=True))
-            ring_verts.append(pts)
-            ring_norms.append(nrms)
-
-        # Add closed endcap poles at start and end
-        start_pole = centers[0:1] - 0.32 * radii_a[0] * (
-            (centers[1] - centers[0]) / max(1e-6, float(np.linalg.norm(centers[1] - centers[0])))
-        )[None, :]
-        end_pole = centers[-1:] + 0.32 * radii_a[-1] * (
-            (centers[-1] - centers[-2]) / max(1e-6, float(np.linalg.norm(centers[-1] - centers[-2])))
-        )[None, :]
-
-        pv = np.concatenate(ring_verts + [start_pole, end_pole], axis=0)
-        start_n = -((centers[1] - centers[0]) / max(1e-6, float(np.linalg.norm(centers[1] - centers[0]))))[None, :]
-        end_n = ((centers[-1] - centers[-2]) / max(1e-6, float(np.linalg.norm(centers[-1] - centers[-2]))))[None, :]
-        pn = np.concatenate(ring_norms + [start_n, end_n], axis=0)
-
-        s_idx = np.concatenate(
-            [np.repeat(bone_pairs[r : r + 1], n_radial, axis=0) for r in range(n_rings)]
-            + [bone_pairs[0:1], bone_pairs[-1:]],
-            axis=0,
-        )
-        s_w = np.concatenate(
-            [np.repeat(bone_weights[r : r + 1], n_radial, axis=0) for r in range(n_rings)]
-            + [bone_weights[0:1], bone_weights[-1:]],
-            axis=0,
-        )
-
-        faces = []
-        for r in range(n_rings - 1):
-            base0 = r * n_radial
-            base1 = (r + 1) * n_radial
-            for j in range(n_radial):
-                jn = (j + 1) % n_radial
-                v00 = base0 + j
-                v01 = base0 + jn
-                v10 = base1 + j
-                v11 = base1 + jn
-                faces.append([v00, v01, v10])
-                faces.append([v01, v11, v10])
-
-        idx_start_pole = n_rings * n_radial
-        idx_end_pole = idx_start_pole + 1
-        for j in range(n_radial):
-            jn = (j + 1) % n_radial
-            faces.append([idx_start_pole, jn, j])
-            last_base = (n_rings - 1) * n_radial
-            faces.append([idx_end_pole, last_base + j, last_base + jn])
-
-        return pv, pn, np.asarray(faces, dtype=np.int32), s_idx, s_w
-
-    mid_sh = 0.5 * (local_kps[5] + local_kps[6])
-    mid_hip = 0.5 * (local_kps[11] + local_kps[12])
-    head_center = 0.35 * (local_kps[3] + local_kps[4]) + 0.30 * local_kps[0]
-
-    head_r = anat_radii["headRadius"]
-    ear_scale = anat_radii["earScale"]
-    chest_rx = anat_radii["chestRadiusX"]
-    chest_rz = anat_radii["chestRadiusZ"]
-    waist_rx = anat_radii["waistRadiusX"]
-    u_arm_r = anat_radii["upperArmRadius"]
-    f_arm_r = anat_radii["forearmRadius"]
-    thigh_r = anat_radii["thighRadius"]
-    shin_r = anat_radii["shinRadius"]
-
-    # 1. Sculpted Anatomical Head + Brow + Jaw + Pointed Ears (Bone 0)
-    ear_rl = local_kps[3] - local_kps[4]
-    if np.linalg.norm(ear_rl) < 1e-3:
-        ear_rl = local_kps[5] - local_kps[6]
-    ear_rl = ear_rl / max(1e-6, float(np.linalg.norm(ear_rl)))
-    h_fwd = local_kps[0] - head_center
-    h_fwd = (
-        h_fwd / float(np.linalg.norm(h_fwd))
-        if np.linalg.norm(h_fwd) > 1e-3
-        else np.array([0.0, 0.0, 1.0])
-    )
-    h_up = np.cross(h_fwd, ear_rl)
-    if h_up[1] < 0:
-        h_up = -h_up
-    h_up = h_up / max(1e-6, float(np.linalg.norm(h_up)))
-    h_right = np.cross(h_up, h_fwd)
-    h_right = h_right / max(1e-6, float(np.linalg.norm(h_right)))
-    R_head = np.stack([h_right, h_up, h_fwd], axis=1)  # columns
-
-    n_lat, n_lon = 16, 24
-    head_verts = []
-    head_norms = []
-    for ilat in range(n_lat + 1):
-        phi = math.pi * ilat / n_lat  # 0 (top) .. pi (chin)
-        sin_p, cos_p = math.sin(phi), math.cos(phi)
-        for ilon in range(n_lon):
-            theta = 2.0 * math.pi * ilon / n_lon
-            # Local head unit sphere (+Z = face front, +Y = cranium top, +X = left)
-            ux = sin_p * math.sin(theta)
-            uy = cos_p
-            uz = sin_p * math.cos(theta)
-            # Sculpt anatomical cranium, brow ridge, cheekbones, nose bridge, and tapered jaw
-            jaw_taper = 0.78 if uy < -0.15 else 1.0
-            brow_bump = 0.14 * math.exp(-((uy - 0.14) ** 2) / 0.03) * max(0.0, uz) ** 2
-            nose_bump = 0.16 * math.exp(-((uy + 0.05) ** 2) / 0.025 - (ux**2) / 0.02) * max(0.0, uz) ** 3
-            cheek_bump = 0.08 * math.exp(-((uy + 0.08) ** 2) / 0.04) * (ux**2) * max(0.0, uz)
-            ear_lobe = (
-                0.26
-                * ear_scale
-                * math.exp(-((uy - 0.02) ** 2) / 0.028 - ((uz + 0.05) ** 2) / 0.03)
-                * max(0.0, abs(ux) - 0.72)
-                * 3.2
-            )
-            rx = head_r * 0.94 * jaw_taper + head_r * ear_lobe
-            ry = head_r * 1.14
-            rz = head_r * (1.04 + brow_bump + nose_bump + cheek_bump)
-            p_loc = np.array([ux * rx, uy * ry, uz * rz], dtype=np.float64)
-            n_loc = np.array([ux, uy, uz], dtype=np.float64)
-            n_loc /= max(1e-6, float(np.linalg.norm(n_loc)))
-            head_verts.append(head_center + p_loc @ R_head.T)
-            head_norms.append(n_loc @ R_head.T)
-
-    hv_arr = np.stack(head_verts, axis=0)
-    hn_arr = np.stack(head_norms, axis=0)
-    h_faces = []
-    for ilat in range(n_lat):
-        for ilon in range(n_lon):
-            ilon_n = (ilon + 1) % n_lon
-            i00 = ilat * n_lon + ilon
-            i01 = ilat * n_lon + ilon_n
-            i10 = (ilat + 1) * n_lon + ilon
-            i11 = (ilat + 1) * n_lon + ilon_n
-            if ilat > 0:
-                h_faces.append([i00, i10, i01])
-            if ilat < n_lat - 1:
-                h_faces.append([i01, i10, i11])
-    h_sidx = np.zeros((len(hv_arr), 2), dtype=np.int32)
-    h_sw = np.tile(np.array([[1.0, 0.0]], dtype=np.float64), (len(hv_arr), 1))
-    append_part(hv_arr, hn_arr, np.asarray(h_faces, dtype=np.int32), h_sidx, h_sw, fallback_skin_rgb)
-
-    # 2. Lofted Neck (midShoulder -> headCenter, blending Bone 2 -> Bone 0)
-    neck_u = np.linspace(0.0, 1.0, 6)
-    neck_centers = mid_sh[None, :] * (1.0 - neck_u[:, None]) + (
-        head_center - h_up * head_r * 0.35
-    )[None, :] * neck_u[:, None]
-    neck_ra = np.linspace(u_arm_r * 1.25, head_r * 0.46, 6)
-    neck_rb = neck_ra * 0.92
-    neck_bp = np.tile(np.array([[2, 0]], dtype=np.int32), (6, 1))
-    neck_bw = np.stack([1.0 - neck_u, neck_u], axis=1)
-    npv, npn, npf, ns_i, ns_w = build_lofted_tube(
-        neck_centers, neck_ra, neck_rb, h_right, neck_bp, neck_bw, n_radial=14
-    )
-    append_part(npv, npn, npf, ns_i, ns_w, fallback_skin_rgb * 0.95)
-
-    # 3. Sculpted Hunched Spine / Ribcage / Waist / Pelvis (midHip -> midShoulder, Bone 3 -> Bone 2)
-    torso_u = np.linspace(-0.08, 1.06, 16)
-    spine_dir = mid_sh - mid_hip
-    sh_vec = local_kps[5] - local_kps[6]
-    sh_side = sh_vec / max(1e-6, float(np.linalg.norm(sh_vec)))
-    dorsal_back = np.cross(sh_side, spine_dir)
-    dorsal_back = dorsal_back / max(1e-6, float(np.linalg.norm(dorsal_back)))
-    if dorsal_back[2] > 0:
-        dorsal_back = -dorsal_back  # -Z is dorsal back
-
-    torso_centers = []
-    torso_ra = []
-    torso_rb = []
-    torso_bp = []
-    torso_bw = []
-    for u in torso_u:
-        uc = float(np.clip(u, 0.0, 1.0))
-        # Subtle anatomical thoracic kyphosis (hunch) peaking around upper-mid back u=0.68
-        hunch = math.sin(uc * math.pi) ** 1.3 * 0.055
-        c_pt = mid_hip + spine_dir * u + dorsal_back * hunch
-        # Silhouette profile: pelvis -> narrow waist (u=0.32) -> broad ribcage/shoulders (u=0.82)
-        waist_dip = math.exp(-((uc - 0.30) ** 2) / 0.045)
-        chest_swell = math.exp(-((uc - 0.78) ** 2) / 0.08)
-        end_taper = math.sin(float(np.clip((u + 0.12) / 1.24, 0.05, 0.95)) * math.pi) ** 0.35
-        rx = (waist_rx * (0.95 - 0.12 * waist_dip) + (chest_rx - waist_rx) * chest_swell) * end_taper
-        rz = (chest_rz * (0.78 - 0.10 * waist_dip + 0.26 * chest_swell)) * end_taper
-        torso_centers.append(c_pt)
-        torso_ra.append(max(0.05, rx))
-        torso_rb.append(max(0.045, rz))
-        w_pelvis = float(np.clip(1.0 - uc * 2.4, 0.0, 1.0))
-        torso_bp.append([3, 2])
-        torso_bw.append([w_pelvis, 1.0 - w_pelvis])
-
-    tpv, tpn, tpf, ts_i, ts_w = build_lofted_tube(
-        np.stack(torso_centers),
-        np.asarray(torso_ra),
-        np.asarray(torso_rb),
-        sh_side,
-        np.asarray(torso_bp, dtype=np.int32),
-        np.asarray(torso_bw, dtype=np.float64),
-        n_radial=24,
-    )
-    # Darken pelvis/loincloth band on lower 24% of torso rings
-    torso_colors = np.repeat(fallback_skin_rgb[None, :], len(tpv), axis=0)
-    loin_verts = 4 * 24  # lowest 4 rings
-    torso_colors[:loin_verts] *= 0.48
-    verts_list.append(tpv)
-    norms_list.append(tpn)
-    faces_list.append(tpf + vert_offset)
-    skin_idx_list.append(ts_i)
-    skin_w_list.append(ts_w)
-    part_tints.append(torso_colors)
-    vert_offset += len(tpv)
-
-    # 4. Continuous Lofted 2-Segment Limbs (Shoulder->Elbow->Wrist+Hand and Hip->Knee->Ankle+Foot)
-    def add_continuous_limb(
-        p_prox: np.ndarray,
-        p_mid: np.ndarray,
-        p_dist: np.ndarray,
-        r_prox: float,
-        r_dist: float,
-        bone_upper: int,
-        bone_lower: int,
-        bone_root: int,
-        is_leg: bool,
-    ) -> None:
-        # Sample 15 smooth stations along proximal -> mid -> distal (+ hand/foot pad extension)
-        ext_dir = p_dist - p_mid
-        ext_dir = ext_dir / max(1e-6, float(np.linalg.norm(ext_dir)))
-        p_tip = p_dist + ext_dir * (0.09 if is_leg else 0.075)
-
-        stations = []
-        ra_list = []
-        rb_list = []
-        bp_list = []
-        bw_list = []
-
-        u_vals = np.linspace(0.0, 1.0, 15)
-        for u in u_vals:
-            if u <= 0.52:
-                s = u / 0.52
-                # Smooth quadratic rounding near elbow/knee (s near 1)
-                pt = (1.0 - s) * p_prox + s * p_mid
-                rad = r_prox * (1.08 - 0.22 * s + 0.08 * math.sin(s * math.pi))
-                if s < 0.22:
-                    # Blend proximal shoulder/hip cap smoothly with torso/pelvis
-                    w_rt = (0.22 - s) / 0.22 * 0.45
-                    bp_list.append([bone_root, bone_upper])
-                    bw_list.append([w_rt, 1.0 - w_rt])
-                elif s > 0.78:
-                    w_low = (s - 0.78) / 0.44
-                    bp_list.append([bone_upper, bone_lower])
-                    bw_list.append([1.0 - w_low, w_low])
-                else:
-                    bp_list.append([bone_upper, bone_lower])
-                    bw_list.append([1.0, 0.0])
-                ra_list.append(rad)
-                rb_list.append(rad * 0.94)
-            else:
-                s = (u - 0.52) / 0.48
-                pt = (1.0 - s) * p_mid + s * p_tip
-                if s > 0.80:
-                    # Hand palm / foot pad widening & flattening at extremity
-                    rad_a = r_dist * 1.28 * math.sin((1.05 - s) * 2.4)
-                    rad_b = r_dist * 0.68 * math.sin((1.05 - s) * 2.4)
-                else:
-                    rad_a = r_dist * (1.02 - 0.24 * s + 0.06 * math.sin(s * math.pi))
-                    rad_b = rad_a * 0.94
-                if s < 0.22:
-                    w_up = (0.22 - s) / 0.44
-                    bp_list.append([bone_upper, bone_lower])
-                    bw_list.append([w_up, 1.0 - w_up])
-                else:
-                    bp_list.append([bone_lower, bone_upper])
-                    bw_list.append([1.0, 0.0])
-                ra_list.append(max(0.018, rad_a))
-                rb_list.append(max(0.015, rad_b))
-            stations.append(pt)
-
-        lpv, lpn, lpf, ls_i, ls_w = build_lofted_tube(
-            np.stack(stations),
-            np.asarray(ra_list),
-            np.asarray(rb_list),
-            sh_side,
-            np.asarray(bp_list, dtype=np.int32),
-            np.asarray(bw_list, dtype=np.float64),
-            n_radial=14,
-        )
-        append_part(lpv, lpn, lpf, ls_i, ls_w, fallback_skin_rgb * 0.96)
-
-    # Left & Right Arms, Left & Right Legs
-    add_continuous_limb(local_kps[5], local_kps[7], local_kps[9], u_arm_r, f_arm_r, 5, 6, 2, False)
-    add_continuous_limb(local_kps[6], local_kps[8], local_kps[10], u_arm_r, f_arm_r, 7, 8, 2, False)
-    add_continuous_limb(local_kps[11], local_kps[13], local_kps[15], thigh_r, shin_r, 9, 10, 3, True)
-    add_continuous_limb(local_kps[12], local_kps[14], local_kps[16], thigh_r, shin_r, 11, 12, 3, True)
-
-    V_local = np.concatenate(verts_list, axis=0)
-    N_local = np.concatenate(norms_list, axis=0)
-    F_all = np.concatenate(faces_list, axis=0)
-    S_idx = np.concatenate(skin_idx_list, axis=0)
-    S_w = np.concatenate(skin_w_list, axis=0)
-    C_all = np.concatenate(part_tints, axis=0)
-
-    # 5. Volumetric Front-Back Relief Fusion with Clamped Depth Anything V2!
-    # Map entity-local vertices -> world at best_f -> camera space at best_f
-    V_world = V_local @ R_yaw_bf.T + root_bf[None, :]
-    N_world = N_local @ R_yaw_bf.T
-    V_cam = (V_world - t_cam_bf[None, :]) @ R_cam_bf
     act_h, act_w = clamped_depth_bf.shape
+    stride = 2
+    mask_solid = close_and_fill_small_holes_np(eroded_fg_bf, close_kernel=7)
+    sub_mask = mask_solid[::stride, ::stride].copy()
+    gh, gw = sub_mask.shape
 
-    for idx in range(len(V_local)):
-        zc = -float(V_cam[idx, 2])
-        if zc <= 0.25:
-            continue
-        u_px = float(V_cam[idx, 0]) / zc * fx + cx
-        v_px = -float(V_cam[idx, 1]) / zc * fy + cy
-        ui, vi = int(round(u_px)), int(round(v_px))
-        if ui < 2 or ui >= act_w - 2 or vi < 2 or vi >= act_h - 2:
-            continue
+    # Prune isolated 1-cell whiskers that cannot form any triangle
+    nb_cnt = np.zeros((gh, gw), dtype=np.int32)
+    nb_cnt[1:, :] += sub_mask[:-1, :].astype(np.int32)
+    nb_cnt[:-1, :] += sub_mask[1:, :].astype(np.int32)
+    nb_cnt[:, 1:] += sub_mask[:, :-1].astype(np.int32)
+    nb_cnt[:, :-1] += sub_mask[:, 1:].astype(np.int32)
+    sub_mask &= nb_cnt >= 2
 
-        view_dir = t_cam_bf - V_world[idx]
-        view_dir /= max(1e-6, float(np.linalg.norm(view_dir)))
-        dot_nv = float(np.dot(N_world[idx], view_dir))
-        if dot_nv <= 0.22:
-            continue
+    d_px_grid = chamfer_distance_px_np(sub_mask, pixel_step=float(stride))
+    sub_depth = clamped_depth_bf[::stride, ::stride].copy()
+    sub_rgb = rgb_bf[::stride, ::stride]
 
-        # Smooth Hermite camera-visibility weight (0 at grazing rim, 1 on front face)
-        t_vis = min(1.0, max(0.0, (dot_nv - 0.22) / 0.46))
-        w_front = t_vis * t_vis * (3.0 - 2.0 * t_vis)
+    # Smooth medial-axis reference depth inside sub_mask so the silhouette rim curve is smooth
+    z_medial = sub_depth.copy()
+    m_f = sub_mask.astype(np.float64)
+    for _ in range(14):
+        acc_z = z_medial * m_f
+        acc_w = m_f.copy()
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            r0 = max(0, -dr)
+            r1 = gh - max(0, dr)
+            c0 = max(0, -dc)
+            c1 = gw - max(0, dc)
+            acc_z[r0:r1, c0:c1] += z_medial[r0 + dr : r1 + dr, c0 + dc : c1 + dc] * m_f[r0 + dr : r1 + dr, c0 + dc : c1 + dc]
+            acc_w[r0:r1, c0:c1] += m_f[r0 + dr : r1 + dr, c0 + dc : c1 + dc]
+        z_medial = np.where(sub_mask, acc_z / np.maximum(1.0, acc_w), sub_depth)
 
-        if eroded_fg_bf[vi, ui]:
-            z_obs = float(clamped_depth_bf[vi, ui])
-            # Pull/push vertex gently along camera ray within ±8.5cm anatomical relief tolerance
-            dz = float(np.clip(z_obs - zc, -0.085, 0.085)) * w_front * 0.78
-            ray_dir_world = V_world[idx] - t_cam_bf
-            ray_dir_world /= max(1e-6, float(np.linalg.norm(ray_dir_world)))
-            V_world[idx] = V_world[idx] + ray_dir_world * dz
+    z_med_scalar = float(np.median(sub_depth[sub_mask])) if sub_mask.any() else 2.2
+    m_per_px = z_med_scalar / max(1.0, fx)
+    r_cap_torso = max(0.10, float(anat_radii.get("chestRadiusZ", 0.135)))
 
-            obs_rgb = np.clip(rgb_bf[vi, ui] * 1.25 + 0.02, 0.05, 0.98)
-            C_all[idx] = (1.0 - w_front * 0.85) * C_all[idx] + (w_front * 0.85) * obs_rgb
+    idx_F = np.full((gh, gw), -1, dtype=np.int32)
+    idx_B = np.full((gh, gw), -1, dtype=np.int32)
 
-    # Convert back to entity-local rest space and run 2 passes of Laplacian fairing
-    V_fused_local = (V_world - root_bf[None, :]) @ R_yaw_bf
-    V_smoothed = laplacian_smooth_mesh(V_fused_local, F_all, iterations=2, lam=0.32)
+    verts_cam: List[List[float]] = []
+    uvs_list: List[List[float]] = []
+    cols_list: List[np.ndarray] = []
+    px_coords_list: List[Tuple[float, float]] = []
+    seam_pairs: List[Tuple[int, int]] = []
+
+    denom_w = float(max(1, act_w - 1))
+    denom_h = float(max(1, act_h - 1))
+
+    for r in range(gh):
+        py = float(min(act_h - 1, r * stride))
+        v_base = 1.0 - (py / denom_h)
+        # Map into top half [0.502, 0.998] for front atlas, bottom half [0.002, 0.498] for dorsal atlas
+        v_front_uv = 0.502 + 0.496 * v_base
+        v_back_uv = 0.002 + 0.496 * v_base
+        for c in range(gw):
+            if not sub_mask[r, c]:
+                continue
+            px = float(min(act_w - 1, c * stride))
+            u_uv = 0.002 + 0.996 * (px / denom_w)
+            d_px = float(d_px_grid[r, c])
+            z_m = float(z_medial[r, c])
+            z_obs = float(sub_depth[r, c])
+
+            if d_px <= 1e-4:
+                # Silhouette rim: create locked front/back seam vertex pair at identical 3D position!
+                xc = (px - cx) / fx * z_m
+                yc = -(py - cy) / fy * z_m
+                zc = -z_m
+                rim_col = np.clip(sub_rgb[r, c] * 1.18 + 0.02, 0.05, 0.98)
+
+                i_f = len(verts_cam)
+                verts_cam.append([xc, yc, zc])
+                uvs_list.append([u_uv, v_front_uv])
+                cols_list.append(rim_col)
+                px_coords_list.append((px, py))
+
+                i_b = len(verts_cam)
+                verts_cam.append([xc, yc, zc])
+                uvs_list.append([u_uv, v_back_uv])
+                cols_list.append(rim_col)
+                px_coords_list.append((px, py))
+
+                idx_F[r, c] = i_f
+                idx_B[r, c] = i_b
+                seam_pairs.append((i_f, i_b))
+            else:
+                # Smoothly blend from medial rim depth into full Depth Anything V2 relief
+                t_in = min(1.0, d_px / 7.0)
+                w_in = t_in * t_in * (3.0 - 2.0 * t_in)
+                d_m = min(r_cap_torso, d_px * m_per_px)
+                # Elliptical rounded cross-section meeting rim with vertical tangent
+                thick_m = math.sqrt(max(0.0, 2.0 * r_cap_torso * d_m - d_m * d_m))
+
+                z_f = (1.0 - w_in) * z_m + w_in * z_obs - 0.18 * thick_m
+                z_b = z_m + 0.88 * thick_m
+
+                i_f = len(verts_cam)
+                verts_cam.append([(px - cx) / fx * z_f, -(py - cy) / fy * z_f, -z_f])
+                uvs_list.append([u_uv, v_front_uv])
+                cols_list.append(np.clip(sub_rgb[r, c] * 1.18 + 0.02, 0.05, 0.98))
+                px_coords_list.append((px, py))
+
+                i_b = len(verts_cam)
+                verts_cam.append([(px - cx) / fx * z_b, -(py - cy) / fy * z_b, -z_b])
+                uvs_list.append([u_uv, v_back_uv])
+                cols_list.append(np.clip(fallback_skin_rgb * 0.92, 0.08, 0.95))
+                px_coords_list.append((px, py))
+
+                idx_F[r, c] = i_f
+                idx_B[r, c] = i_b
+
+    faces_front: List[List[int]] = []
+    faces_back: List[List[int]] = []
+
+    for r in range(gh - 1):
+        for c in range(gw - 1):
+            tl_f, tr_f = int(idx_F[r, c]), int(idx_F[r, c + 1])
+            bl_f, br_f = int(idx_F[r + 1, c]), int(idx_F[r + 1, c + 1])
+            tl_b, tr_b = int(idx_B[r, c]), int(idx_B[r, c + 1])
+            bl_b, br_b = int(idx_B[r + 1, c]), int(idx_B[r + 1, c + 1])
+
+            n_pres = (tl_f >= 0) + (tr_f >= 0) + (bl_f >= 0) + (br_f >= 0)
+            if n_pres == 4:
+                faces_front.append([tl_f, bl_f, tr_f])
+                faces_front.append([tr_f, bl_f, br_f])
+                faces_back.append([tl_b, tr_b, bl_b])
+                faces_back.append([tr_b, br_b, bl_b])
+            elif n_pres == 3:
+                if br_f < 0:
+                    faces_front.append([tl_f, bl_f, tr_f])
+                    faces_back.append([tl_b, tr_b, bl_b])
+                elif tl_f < 0:
+                    faces_front.append([tr_f, bl_f, br_f])
+                    faces_back.append([tr_b, br_b, bl_b])
+                elif tr_f < 0:
+                    faces_front.append([tl_f, bl_f, br_f])
+                    faces_back.append([tl_b, br_b, bl_b])
+                elif bl_f < 0:
+                    faces_front.append([tl_f, br_f, tr_f])
+                    faces_back.append([tl_b, tr_b, br_b])
+
+    F_all = np.asarray(faces_front + faces_back, dtype=np.int32)
+    V_cam_arr = np.asarray(verts_cam, dtype=np.float64)
+    V_world = V_cam_arr @ R_cam_bf.T + t_cam_bf[None, :]
+    R_inv_yaw = R_yaw_bf.T
+    V_local = (V_world - root_bf[None, :]) @ R_inv_yaw.T
+
+    locked_arr = np.asarray(seam_pairs, dtype=np.int32) if seam_pairs else None
+    V_smoothed = laplacian_smooth_mesh(V_local, F_all, iterations=2, lam=0.26, locked_pairs=locked_arr)
+
+    # Compute 2D+3D bone-affinity 13-bone LBS weights so limbs resting in front of torso bind cleanly
+    mid_sh_loc = 0.5 * (local_kps[5] + local_kps[6])
+    mid_hip_loc = 0.5 * (local_kps[11] + local_kps[12])
+    head_c_loc = 0.35 * (local_kps[3] + local_kps[4]) + 0.30 * local_kps[0]
+
+    bone_ends_loc = np.zeros((13, 2, 3), dtype=np.float64)
+    bone_ends_loc[0] = [head_c_loc - np.array([0.0, 0.08, 0.0]), local_kps[0]]
+    bone_ends_loc[1] = [mid_sh_loc, head_c_loc]
+    bone_ends_loc[2] = [mid_hip_loc, mid_sh_loc]
+    coco_pairs = [
+        (3, 4), (5, 0), (11, 5), (12, 11), (6, 5),
+        (5, 7), (7, 9), (6, 8), (8, 10),
+        (11, 13), (13, 15), (12, 14), (14, 16),
+    ]
+    for b_idx in range(3, 13):
+        ia, ib = coco_pairs[b_idx]
+        bone_ends_loc[b_idx, 0] = local_kps[ia]
+        bone_ends_loc[b_idx, 1] = local_kps[ib]
+
+    # Project 13 bone endpoints to 2D image coordinates at best_f for 2D silhouette-limb disambiguation
+    b_world = bone_ends_loc.reshape(-1, 3) @ R_yaw_bf.T + root_bf[None, :]
+    b_cam = (b_world - t_cam_bf[None, :]) @ R_cam_bf
+    bz = np.maximum(0.35, -b_cam[:, 2])
+    bu = (b_cam[:, 0] / bz * fx + cx).reshape(13, 2)
+    bv = (-b_cam[:, 1] / bz * fy + cy).reshape(13, 2)
+
+    n_verts = len(V_smoothed)
+    px_arr = np.asarray(px_coords_list, dtype=np.float64)
+    dist_mat = np.zeros((n_verts, 13), dtype=np.float64)
+
+    for b_idx in range(13):
+        a3 = bone_ends_loc[b_idx, 0]
+        b3 = bone_ends_loc[b_idx, 1]
+        ab3 = b3 - a3
+        len3_sq = max(1e-6, float(np.dot(ab3, ab3)))
+        t3 = np.clip(((V_smoothed - a3[None, :]) @ ab3) / len3_sq, 0.0, 1.0)
+        proj3 = a3[None, :] + t3[:, None] * ab3[None, :]
+        d3 = np.linalg.norm(V_smoothed - proj3, axis=1)
+
+        ax2, ay2 = float(bu[b_idx, 0]), float(bv[b_idx, 0])
+        bx2, by2 = float(bu[b_idx, 1]), float(bv[b_idx, 1])
+        dx2, dy2 = bx2 - ax2, by2 - ay2
+        len2_sq = max(1.0, dx2 * dx2 + dy2 * dy2)
+        t2 = np.clip(((px_arr[:, 0] - ax2) * dx2 + (px_arr[:, 1] - ay2) * dy2) / len2_sq, 0.0, 1.0)
+        d2_m = np.hypot(px_arr[:, 0] - (ax2 + t2 * dx2), px_arr[:, 1] - (ay2 + t2 * dy2)) * m_per_px
+
+        comb = 0.65 * d3 + 0.55 * d2_m
+        if b_idx == 0:
+            comb *= 0.85
+        elif b_idx == 2:
+            comb *= 0.92
+        dist_mat[:, b_idx] = comb
+
+    # Ensure locked seam vertex pairs share identical bone distances -> identical skinning!
+    if locked_arr is not None and len(locked_arr) > 0:
+        avg_d = 0.5 * (dist_mat[locked_arr[:, 0]] + dist_mat[locked_arr[:, 1]])
+        dist_mat[locked_arr[:, 0]] = avg_d
+        dist_mat[locked_arr[:, 1]] = avg_d
+
+    order2 = np.argsort(dist_mat, axis=1)[:, :2]
+    d0 = dist_mat[np.arange(n_verts), order2[:, 0]]
+    d1 = dist_mat[np.arange(n_verts), order2[:, 1]]
+    inv0 = 1.0 / ((d0 + 0.04) ** 2.4)
+    inv1 = 1.0 / ((d1 + 0.04) ** 2.4)
+    w_sum = inv0 + inv1
+    S_idx = order2
+    S_w = np.stack([inv0 / w_sum, inv1 / w_sum], axis=1)
+
+    UV_arr = np.asarray(uvs_list, dtype=np.float64)
+    C_all = np.stack(cols_list, axis=0)
 
     ref_kps_payload = [
         [
@@ -980,12 +1056,13 @@ def build_closed_hybrid_humanoid_mesh(
         for j in range(17)
     ]
 
-    return {
+    res: Dict[str, Any] = {
         "vertices": [
             [round(float(v[0]), 4), round(float(v[1]), 4), round(float(v[2]), 4)]
             for v in V_smoothed
         ],
         "faces": [[int(f[0]), int(f[1]), int(f[2])] for f in F_all],
+        "uvs": [[round(float(uv[0]), 4), round(float(uv[1]), 4)] for uv in UV_arr],
         "vertex_colors": [
             [round(float(c[0]), 4), round(float(c[1]), 4), round(float(c[2]), 4)]
             for c in np.clip(C_all, 0.0, 1.0)
@@ -995,6 +1072,9 @@ def build_closed_hybrid_humanoid_mesh(
         "ref_keypoints_3d": ref_kps_payload,
         "projective_tex": "dynamic_video",
     }
+    if texture_uri:
+        res["texture_uri"] = texture_uri
+    return res
 
 
 def sample_point_cloud_from_mask(
@@ -1036,6 +1116,7 @@ def build_entity_from_static_region(
     observed_coverage: float,
     notes: str,
     cam_pos: Optional[np.ndarray] = None,
+    texture_uri: Optional[str] = None,
     uncertainty_regions: Optional[List[Dict[str, Any]]] = None,
     extra_params: Optional[Dict[str, Any]] = None,
     seed: int = 101,
@@ -1065,27 +1146,29 @@ def build_entity_from_static_region(
         world_xyz, rgb_01, mask, origin, max_points=max_points, seed=seed
     )
 
-    min_cos = 0.08 if category in ("terrain", "ground") else 0.22
+    # Dilate region mask by 1 stride so adjacent static layers weld seamlessly without boundary cracks
+    stitched_mask = dilate_mask_np(mask, kernel_size=mesh_stride * 2 + 1)
     mesh_res = build_grid_mesh_from_mask(
         world_xyz,
         rgb_01,
-        mask,
+        stitched_mask,
         stride=mesh_stride,
-        max_edge_dist=max_edge_dist,
+        max_edge_dist=max(3.6, max_edge_dist * 3.2),
         cam_pos=cam_pos,
-        min_grazing_cos=min_cos,
+        min_grazing_cos=0.0,
     )
     recon_mesh_dict: Optional[Dict[str, Any]] = None
     hybrid_mesh_dict: Optional[Dict[str, Any]] = None
     if mesh_res is not None:
-        V, F, VC = mesh_res
-        V_local = laplacian_smooth_mesh(V - origin[None, :], F, iterations=1, lam=0.25)
-        VC_boost = np.clip(VC * 1.22 + 0.02, 0.0, 1.0)
+        V, F, VC, UV = mesh_res
+        V_local = laplacian_smooth_mesh(V - origin[None, :], F, iterations=1, lam=0.22)
+        VC_boost = np.clip(VC * 1.18 + 0.02, 0.0, 1.0)
         verts_ser = [
             [round(float(v[0]), 4), round(float(v[1]), 4), round(float(v[2]), 4)]
             for v in V_local
         ]
         faces_ser = [[int(f[0]), int(f[1]), int(f[2])] for f in F]
+        uvs_ser = [[round(float(uv[0]), 4), round(float(uv[1]), 4)] for uv in UV]
         cols_ser = [
             [round(float(c[0]), 4), round(float(c[1]), 4), round(float(c[2]), 4)]
             for c in VC_boost
@@ -1093,14 +1176,19 @@ def build_entity_from_static_region(
         recon_mesh_dict = {
             "vertices": verts_ser,
             "faces": faces_ser,
+            "uvs": uvs_ser,
             "vertex_colors": cols_ser,
         }
         hybrid_mesh_dict = {
             "vertices": verts_ser,
             "faces": faces_ser,
+            "uvs": uvs_ser,
             "vertex_colors": cols_ser,
             "projective_tex": "static_bg_plate",
         }
+        if texture_uri:
+            recon_mesh_dict["texture_uri"] = texture_uri
+            hybrid_mesh_dict["texture_uri"] = texture_uri
 
     params: Dict[str, Any] = {
         "width": round(width, 3),
@@ -1199,13 +1287,50 @@ def ingest_video_to_srm(
     export_cropped_web_video(video_path, out_mp4, act_w, y0, y1)
     media_uri = f"/media/{media_filename}"
 
-    # Detect scene cuts via frame-to-frame L1 luminance jumps + select keyframes
+    # Detect hard editorial scene cuts via combined pixel L1 + 3D RGB histogram jump
     luma_means = np.abs(np.diff(crops.astype(np.float32), axis=0)).mean(axis=(1, 2, 3))
-    scene_cuts = [timestamps[i + 1] for i, diff in enumerate(luma_means) if diff > 36.0]
-    keyframes = [t for idx, t in enumerate(timestamps) if idx % 4 == 0 or idx == n_frames - 1]
+    hist_vecs = np.zeros((n_frames, 48), dtype=np.float32)
+    for i in range(n_frames):
+        sub = crops[i, ::4, ::4]
+        for ch in range(3):
+            h, _ = np.histogram(sub[..., ch], bins=16, range=(0, 256))
+            hist_vecs[i, ch * 16 : (ch + 1) * 16] = h.astype(np.float32) / max(1.0, float(h.sum()))
+    hist_diffs = np.abs(np.diff(hist_vecs, axis=0)).sum(axis=1) / 3.0
+
+    raw_cut_indices = [
+        i + 1
+        for i in range(n_frames - 1)
+        if (luma_means[i] > 28.0) or (luma_means[i] > 16.0 and hist_diffs[i] > 0.34)
+    ]
+    min_shot_frames = max(6, int(round(sample_fps * 0.65)))
+    cut_indices: List[int] = []
+    prev_start = 0
+    for c_idx in raw_cut_indices:
+        if c_idx - prev_start >= min_shot_frames and (n_frames - c_idx) >= min_shot_frames:
+            cut_indices.append(c_idx)
+            prev_start = c_idx
+
+    boundaries = [0] + cut_indices + [n_frames]
+    shot_ranges: List[Tuple[int, int]] = [
+        (boundaries[k], boundaries[k + 1]) for k in range(len(boundaries) - 1)
+    ]
+    is_multi_shot = len(shot_ranges) > 1
+    scene_cuts = [timestamps[c] for c in cut_indices]
+    keyframes = sorted(
+        set(
+            [t for idx, t in enumerate(timestamps) if idx % 4 == 0 or idx == n_frames - 1]
+            + [timestamps[s] for (s, _) in shot_ranges]
+            + [timestamps[e - 1] for (_, e) in shot_ranges]
+        )
+    )
 
     device = "mps" if torch.backends.mps.is_available() else "cpu"
+    shot_desc = ", ".join(
+        f"S{k + 1}[{timestamps[s]:.2f}s-{timestamps[e - 1]:.2f}s]"
+        for k, (s, e) in enumerate(shot_ranges)
+    )
     print(f"[Layer A] Video {raw_w}x{raw_h} @ {native_fps:.2f}fps ({duration:.2f}s) -> active crop {act_w}x{act_h} ({n_frames} sampled frames)")
+    print(f"[Layer A] Shot Segmentation ({len(shot_ranges)} shot{'s' if is_multi_shot else ''}): {shot_desc}")
     print(f"[Layer B] Running Depth Anything V2 + Keypoint R-CNN on {device}...")
 
     # 1. Monocular Depth Estimation (Depth Anything V2)
@@ -1245,761 +1370,1166 @@ def ingest_video_to_srm(
     subject_scores = np.zeros(n_frames, dtype=np.float64)
     subject_kps_2d = np.zeros((n_frames, 17, 3), dtype=np.float64)
     subject_detected = np.zeros(n_frames, dtype=bool)
+    secondary_boxes = np.zeros((n_frames, 4), dtype=np.float64)
+    secondary_scores = np.zeros(n_frames, dtype=np.float64)
+    secondary_kps_2d = np.zeros((n_frames, 17, 3), dtype=np.float64)
+    secondary_detected = np.zeros(n_frames, dtype=bool)
+
+    # Keep subject identity stable across frames instead of assuming detector
+    # confidence rank is a persistent track ID (it is not in two-person shots).
+    shot_start_indices = {start for start, _ in shot_ranges}
+    track_boxes: List[Optional[np.ndarray]] = [None, None]
+    track_centers: List[Optional[np.ndarray]] = [None, None]
+    track_velocities = [np.zeros(2, dtype=np.float64), np.zeros(2, dtype=np.float64)]
+    track_lost = [0, 0]
+    max_track_gap = n_frames
 
     for i in range(n_frames):
+        if i in shot_start_indices:
+            track_boxes = [None, None]
+            track_centers = [None, None]
+            track_velocities = [np.zeros(2, dtype=np.float64), np.zeros(2, dtype=np.float64)]
+            track_lost = [0, 0]
+
+        disp_i = disparities[i]
+        disp_p55 = float(np.percentile(disp_i, 55.0))
+        disp_p88 = float(np.percentile(disp_i, 88.0))
+        has_strong_fg_depth = disp_p88 > disp_p55 * 1.20
+
         img_t = torchvision.transforms.functional.to_tensor(crops[i]).to(device)
         with torch.no_grad():
             out = kp_model([img_t])[0]
         scores = out["scores"].detach().cpu().numpy()
-        if len(scores) > 0 and scores[0] > 0.45:
-            subject_detected[i] = True
-            subject_scores[i] = float(scores[0])
-            subject_boxes[i] = out["boxes"][0].detach().cpu().numpy()
-            kps = out["keypoints"][0].detach().cpu().numpy()
-            kp_sc = out["keypoints_scores"][0].detach().cpu().numpy()
-            # Convert raw logits into 0..1 visibility probabilities via sigmoid
-            vis_prob = 1.0 / (1.0 + np.exp(-0.45 * kp_sc))
-            subject_kps_2d[i, :, :2] = kps[:, :2]
-            subject_kps_2d[i, :, 2] = vis_prob
+        boxes_np = out["boxes"].detach().cpu().numpy()
 
-    # Stabilize per-frame disparity affine drift using static background quantiles
-    bg_p20_list = []
-    bg_p85_list = []
-    fg_box_masks = np.zeros((n_frames, act_h, act_w), dtype=bool)
-    for i in range(n_frames):
-        if subject_detected[i]:
-            x1, y1b, x2, y2b = subject_boxes[i].astype(int)
-            pad = 16
-            fg_box_masks[
-                i,
-                max(0, y1b - pad) : min(act_h, y2b + pad),
-                max(0, x1 - pad) : min(act_w, x2 + pad),
-            ] = True
-        bg_vals = disparities[i][~fg_box_masks[i]]
-        bg_p20_list.append(float(np.percentile(bg_vals, 20)))
-        bg_p85_list.append(float(np.percentile(bg_vals, 85)))
+        scored_proposals: List[Tuple[float, int, float]] = []
+        for j, raw_sc in enumerate(scores):
+            sc = float(raw_sc)
+            if sc < 0.18:
+                continue
+            bx1, by1, bx2, by2 = boxes_np[j]
+            bw = max(1.0, float(bx2 - bx1))
+            bh = max(1.0, float(by2 - by1))
+            ix1 = int(np.clip(bx1 + 0.15 * bw, 0, act_w - 2))
+            ix2 = max(ix1 + 1, int(np.clip(bx2 - 0.15 * bw, 1, act_w)))
+            iy1 = int(np.clip(by1 + 0.15 * bh, 0, act_h - 2))
+            iy2 = max(iy1 + 1, int(np.clip(by2 - 0.15 * bh, 1, act_h)))
+            cand_disp = float(np.percentile(disp_i[iy1:iy2, ix1:ix2], 75.0))
+            # Reject background rock/foliage hallucinations that lack foreground disparity
+            if has_strong_fg_depth and cand_disp < disp_p55 * 1.03 and sc < 0.80:
+                continue
+            # Require stronger disparity prominence when raw detector score is below 0.45
+            if sc < 0.45 and cand_disp < disp_p55 * 1.18:
+                continue
+            fg_boost = float(np.clip(cand_disp / max(1e-4, disp_p55), 0.75, 1.85))
+            eff_sc = min(0.99, sc * (0.72 + 0.38 * fg_boost))
+            rank_val = eff_sc * math.sqrt(bw * bh)
+            scored_proposals.append((rank_val, int(j), eff_sc))
 
-    target_p20 = float(np.median(bg_p20_list))
-    target_p85 = float(np.median(bg_p85_list))
-    stab_disp = np.empty_like(disparities)
-    for i in range(n_frames):
-        scale = (target_p85 - target_p20) / max(1e-4, bg_p85_list[i] - bg_p20_list[i])
-        stab_disp[i] = (disparities[i] - bg_p20_list[i]) * scale + target_p20
-    stab_disp = np.clip(stab_disp, 0.05, None)
+        scored_proposals.sort(key=lambda item: item[0], reverse=True)
+
+        # Remove duplicate person proposals before temporal association.
+        candidates: List[Dict[str, Any]] = []
+        for _, det_idx, eff_sc in scored_proposals:
+            box = boxes_np[det_idx]
+            center = 0.5 * (box[:2] + box[2:])
+            area = max(1.0, float((box[2] - box[0]) * (box[3] - box[1])))
+            duplicate = False
+            for candidate in candidates:
+                other = candidate["box"]
+                other_center = candidate["center"]
+                ix = max(0.0, min(box[2], other[2]) - max(box[0], other[0]))
+                iy = max(0.0, min(box[3], other[3]) - max(box[1], other[1]))
+                inter = ix * iy
+                other_area = max(1.0, float((other[2] - other[0]) * (other[3] - other[1])))
+                iou = inter / max(1.0, area + other_area - inter)
+                containment = inter / max(1.0, min(area, other_area))
+                if (
+                    iou > 0.30
+                    or containment > 0.48
+                    or float(np.linalg.norm(center - other_center)) < act_w * 0.16
+                ):
+                    duplicate = True
+                    break
+            if duplicate:
+                continue
+            kps = out["keypoints"][det_idx].detach().cpu().numpy()
+            kp_sc = out["keypoints_scores"][det_idx].detach().cpu().numpy()
+            candidates.append(
+                {
+                    "box": box,
+                    "center": center,
+                    "score": eff_sc,
+                    "raw_score": float(scores[det_idx]),
+                    "keypoints": kps,
+                    "visibility": 1.0 / (1.0 + np.exp(-0.45 * kp_sc)),
+                }
+            )
+            if len(candidates) >= 6:
+                break
+
+        # Associate the best two detections with the previous subject tracks.
+        for slot in range(2):
+            if track_lost[slot] > max_track_gap:
+                track_boxes[slot] = None
+                track_centers[slot] = None
+                track_velocities[slot] = np.zeros(2, dtype=np.float64)
+        diag = max(1.0, math.hypot(act_w, act_h))
+        choices = [-1] + list(range(len(candidates)))
+        best_assignment = (-1, -1)
+        best_cost = float("inf")
+        for first_choice in choices:
+            for second_choice in choices:
+                if first_choice >= 0 and first_choice == second_choice:
+                    continue
+                total_cost = 0.0
+                invalid_pair = False
+                for slot, choice in enumerate((first_choice, second_choice)):
+                    previous_box = track_boxes[slot]
+                    if choice < 0:
+                        total_cost += 0.22 if previous_box is not None else 0.42
+                        continue
+                    candidate = candidates[choice]
+                    if previous_box is None:
+                        if slot == 1 and candidate["raw_score"] < 0.55:
+                            invalid_pair = True
+                            break
+                        total_cost += 0.035 * choice + 0.02 * (1.0 - candidate["score"])
+                        continue
+                    previous_center = track_centers[slot]
+                    assert previous_center is not None
+                    # Damp predicted velocity during multi-frame gaps so bbox doesn't drift off-screen
+                    vel_damp = 1.0 if track_lost[slot] == 0 else max(0.0, 0.5 ** track_lost[slot])
+                    predicted = previous_center + track_velocities[slot] * vel_damp
+                    distance = float(np.linalg.norm(candidate["center"] - predicted) / diag)
+                    ix = max(0.0, min(candidate["box"][2], previous_box[2]) - max(candidate["box"][0], previous_box[0]))
+                    iy = max(0.0, min(candidate["box"][3], previous_box[3]) - max(candidate["box"][1], previous_box[1]))
+                    inter = ix * iy
+                    prev_area = max(1.0, float((previous_box[2] - previous_box[0]) * (previous_box[3] - previous_box[1])))
+                    cand_area = max(1.0, float((candidate["box"][2] - candidate["box"][0]) * (candidate["box"][3] - candidate["box"][1])))
+                    iou = inter / max(1.0, prev_area + cand_area - inter)
+                    # Prevent distant low-confidence background detections from hijacking an active subject track
+                    if distance > 0.26 and iou < 0.05 and candidate["raw_score"] < 0.72:
+                        invalid_pair = True
+                        break
+                    total_cost += distance + 0.14 * (1.0 - iou) + 0.025 * abs(math.log(cand_area / prev_area))
+                    total_cost += 0.02 * (1.0 - candidate["score"])
+                if not invalid_pair and total_cost < best_cost:
+                    best_cost = total_cost
+                    best_assignment = (first_choice, second_choice)
+
+        for slot, choice in enumerate(best_assignment):
+            if choice < 0:
+                if track_boxes[slot] is not None:
+                    track_lost[slot] += 1
+                continue
+            candidate = candidates[choice]
+            previous_center = track_centers[slot]
+            if previous_center is not None and track_lost[slot] == 0:
+                observed_velocity = candidate["center"] - previous_center
+                track_velocities[slot] = 0.55 * track_velocities[slot] + 0.45 * observed_velocity
+            else:
+                track_velocities[slot] *= 0.25
+            track_boxes[slot] = candidate["box"].copy()
+            track_centers[slot] = candidate["center"].copy()
+            track_lost[slot] = 0
+            if slot == 0:
+                subject_detected[i] = True
+                subject_scores[i] = candidate["score"]
+                subject_boxes[i] = candidate["box"]
+                subject_kps_2d[i, :, :2] = candidate["keypoints"][:, :2]
+                subject_kps_2d[i, :, 2] = candidate["visibility"]
+            else:
+                secondary_detected[i] = True
+                secondary_scores[i] = candidate["score"]
+                secondary_boxes[i] = candidate["box"]
+                secondary_kps_2d[i, :, :2] = candidate["keypoints"][:, :2]
+                secondary_kps_2d[i, :, 2] = candidate["visibility"]
 
     # Intrinsics from vertical FOV
     fy = (act_h * 0.5) / math.tan(math.radians(fov_y_deg * 0.5))
     fx = fy
     cx = act_w * 0.5
     cy = act_h * 0.5
-
-    # Anthropometric metric scale calibration from observed shoulder span (prior = 0.39m)
-    # Z(u,v) = metric_scale / (stab_disp(u,v) + disp_offset)
-    disp_offset = 0.32
-    raw_z_unscaled = 1.0 / (stab_disp + disp_offset)
-    scale_estimates = []
-    for i in range(n_frames):
-        if not subject_detected[i]:
-            continue
-        l_sh = subject_kps_2d[i, 5]
-        r_sh = subject_kps_2d[i, 6]
-        px_dist = float(np.hypot(l_sh[0] - r_sh[0], l_sh[1] - r_sh[1]))
-        if px_dist > 28.0:
-            mx = int(np.clip(0.5 * (l_sh[0] + r_sh[0]), 0, act_w - 1))
-            my = int(np.clip(0.5 * (l_sh[1] + r_sh[1]), 0, act_h - 1))
-            z_raw = float(raw_z_unscaled[i, my, mx])
-            # (px_dist / fx) * (metric_scale * z_raw) = 0.39m
-            s_est = 0.39 / max(1e-4, (px_dist / fx) * z_raw)
-            scale_estimates.append(s_est)
-
-    metric_scale = float(np.median(scale_estimates)) if scale_estimates else 8.5
-    metric_scale = float(np.clip(metric_scale, 5.5, 13.5))
-    metric_depths = np.clip(metric_scale * raw_z_unscaled, 1.15, 12.5)
-    # Edge-preserving bilateral depth filtering so silhouette cliffs never blur into ramps
-    for i in range(n_frames):
-        metric_depths[i] = bilateral_depth_filter_np(metric_depths[i], sigma_range=0.15)
-
-    # Refine per-frame foreground subject silhouette masks via skeleton + bilateral depth band
-    fg_masks = np.zeros((n_frames, act_h, act_w), dtype=bool)
     yy_grid, xx_grid = np.mgrid[0:act_h, 0:act_w]
-    for i in range(n_frames):
-        if not subject_detected[i]:
-            continue
-        x1, y1b, x2, y2b = subject_boxes[i]
-        kps = subject_kps_2d[i]
-        core_zs = []
-        for j in (0, 1, 2, 5, 6, 9, 10, 11, 12):
-            ku = int(np.clip(kps[j, 0], 0, act_w - 1))
-            kv = int(np.clip(kps[j, 1], 0, act_h - 1))
-            core_zs.append(float(metric_depths[i, kv, ku]))
-        z_med = float(np.median(core_zs))
+    keyframe_set = set(keyframes)
+
+    stab_disp = np.empty_like(disparities)
+    fg_masks = np.zeros((n_frames, act_h, act_w), dtype=bool)
+    static_label_maps_per_frame = np.zeros((n_frames, act_h, act_w), dtype=np.int32)
+    camera_trajectory: List[Dict[str, Any]] = []
+    entities: List[Dict[str, Any]] = []
+    shots_meta: List[Dict[str, Any]] = []
+
+    first_bg_plate_uri = ""
+    first_ref_time = 0.0
+
+    # 3-6. Compile Each Detected Shot Into an Isolated Metric Sub-World
+    for shot_idx, (s_start, s_end) in enumerate(shot_ranges):
+        n_shot = s_end - s_start
+        shot_id = f"shot_{shot_idx + 1:02d}"
+        id_prefix = f"{shot_id}_" if is_multi_shot else ""
+        name_prefix = f"[S{shot_idx + 1}] " if is_multi_shot else ""
+        shot_timestamps = timestamps[s_start:s_end]
+        shot_crops = crops[s_start:s_end]
+        shot_disp = disparities[s_start:s_end]
+        shot_boxes = subject_boxes[s_start:s_end]
+        shot_scores = subject_scores[s_start:s_end]
+        shot_kps_2d = subject_kps_2d[s_start:s_end]
+        shot_detected = subject_detected[s_start:s_end]
+        shot_secondary_boxes = secondary_boxes[s_start:s_end]
+        shot_secondary_scores = secondary_scores[s_start:s_end]
+        shot_secondary_kps_2d = secondary_kps_2d[s_start:s_end]
+        shot_secondary_detected = secondary_detected[s_start:s_end]
+        obs_interval_shot = [[shot_timestamps[0], shot_timestamps[-1]]]
+
+        # 3a. Per-shot disparity affine stabilization using static background quantiles
+        bg_p20_list: List[float] = []
+        bg_p85_list: List[float] = []
+        shot_fg_box = np.zeros((n_shot, act_h, act_w), dtype=bool)
+        for i in range(n_shot):
+            if shot_detected[i]:
+                x1, y1b, x2, y2b = shot_boxes[i].astype(int)
+                pad = 16
+                shot_fg_box[
+                    i,
+                    max(0, y1b - pad) : min(act_h, y2b + pad),
+                    max(0, x1 - pad) : min(act_w, x2 + pad),
+                ] = True
+            bg_vals = shot_disp[i][~shot_fg_box[i]]
+            if bg_vals.size < 64:
+                bg_vals = shot_disp[i].ravel()
+            bg_p20_list.append(float(np.percentile(bg_vals, 20)))
+            bg_p85_list.append(float(np.percentile(bg_vals, 85)))
+
+        target_p20 = float(np.median(bg_p20_list))
+        target_p85 = float(np.median(bg_p85_list))
+        shot_stab_disp = np.empty_like(shot_disp)
+        for i in range(n_shot):
+            scale = (target_p85 - target_p20) / max(1e-4, bg_p85_list[i] - bg_p20_list[i])
+            shot_stab_disp[i] = (shot_disp[i] - bg_p20_list[i]) * scale + target_p20
+        shot_stab_disp = np.clip(shot_stab_disp, 0.05, None)
+        stab_disp[s_start:s_end] = shot_stab_disp
+
+        # 3b. Per-shot anthropometric metric depth calibration (shoulder span prior = 0.39m)
+        disp_offset = 0.32
+        raw_z_unscaled = 1.0 / (shot_stab_disp + disp_offset)
+        scale_estimates: List[float] = []
+        for i in range(n_shot):
+            if not shot_detected[i]:
+                continue
+            l_sh = shot_kps_2d[i, 5]
+            r_sh = shot_kps_2d[i, 6]
+            px_dist = float(np.hypot(l_sh[0] - r_sh[0], l_sh[1] - r_sh[1]))
+            if px_dist > 28.0:
+                mx = int(np.clip(0.5 * (l_sh[0] + r_sh[0]), 0, act_w - 1))
+                my = int(np.clip(0.5 * (l_sh[1] + r_sh[1]), 0, act_h - 1))
+                z_raw = float(raw_z_unscaled[i, my, mx])
+                s_est = 0.39 / max(1e-4, (px_dist / fx) * z_raw)
+                scale_estimates.append(s_est)
+
+        metric_scale = float(np.median(scale_estimates)) if scale_estimates else 8.5
+        metric_scale = float(np.clip(metric_scale, 5.5, 13.5))
+        shot_depths = np.clip(metric_scale * raw_z_unscaled, 1.15, 12.5)
+        for i in range(n_shot):
+            shot_depths[i] = bilateral_depth_filter_np(shot_depths[i], sigma_range=0.15)
+
+        # 3c. Per-shot foreground subject silhouette masks (continuous across detected & crouch frames)
+        shot_fg_masks = np.zeros((n_shot, act_h, act_w), dtype=bool)
+        fg_depth_present = np.zeros(n_shot, dtype=bool)
+
+        interp_boxes = shot_boxes.copy()
+        interp_kps_2d = shot_kps_2d.copy()
+        if shot_detected.any():
+            det_idx_arr = np.flatnonzero(shot_detected)
+            t_idx_all = np.arange(n_shot, dtype=np.float64)
+            t_idx_det = det_idx_arr.astype(np.float64)
+            for c_b in range(4):
+                interp_boxes[:, c_b] = np.interp(t_idx_all, t_idx_det, shot_boxes[det_idx_arr, c_b])
+            for j_kp in range(17):
+                for c_kp in range(3):
+                    interp_kps_2d[:, j_kp, c_kp] = np.interp(
+                        t_idx_all, t_idx_det, shot_kps_2d[det_idx_arr, j_kp, c_kp]
+                    )
 
         skel_pairs = [
-            (0, 5), (0, 6), (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
+            (0, 5), (0, 6), (3, 4), (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
             (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
         ]
-        min_dist_sq = np.full((act_h, act_w), 1e9, dtype=np.float32)
-        head_r = max(36.0, 0.58 * float(np.hypot(kps[5, 0] - kps[6, 0], kps[5, 1] - kps[6, 1])))
-        hd_sq = ((xx_grid - kps[0, 0]) ** 2 + ((yy_grid - (kps[0, 1] - 0.18 * head_r)) / 1.2) ** 2)
-        min_dist_sq = np.minimum(min_dist_sq, hd_sq)
 
-        for a_idx, b_idx in skel_pairs:
-            ax, ay = float(kps[a_idx, 0]), float(kps[a_idx, 1])
-            bx, by = float(kps[b_idx, 0]), float(kps[b_idx, 1])
-            abx, aby = bx - ax, by - ay
-            ab_len_sq = max(1.0, abx * abx + aby * aby)
-            t_proj = np.clip(((xx_grid - ax) * abx + (yy_grid - ay) * aby) / ab_len_sq, 0.0, 1.0)
-            px = ax + t_proj * abx
-            py = ay + t_proj * aby
-            d_sq = (xx_grid - px) ** 2 + (yy_grid - py) ** 2
-            min_dist_sq = np.minimum(min_dist_sq, d_sq)
+        if shot_detected.any():
+            for i in range(n_shot):
+                x1, y1b, x2, y2b = interp_boxes[i]
+                kps = interp_kps_2d[i]
+                core_zs = []
+                core_disps = []
+                for j in (0, 1, 2, 5, 6, 9, 10, 11, 12):
+                    ku = int(np.clip(kps[j, 0], 0, act_w - 1))
+                    kv = int(np.clip(kps[j, 1], 0, act_h - 1))
+                    core_zs.append(float(shot_depths[i, kv, ku]))
+                    core_disps.append(float(shot_stab_disp[i, kv, ku]))
+                z_med = float(np.median(core_zs))
+                core_disp_floor = 0.80 * float(np.percentile(core_disps, 25.0))
 
-        in_box = (
-            (xx_grid >= max(0, x1 - 12))
-            & (xx_grid <= min(act_w - 1, x2 + 12))
-            & (yy_grid >= max(0, y1b - 18))
-            & (yy_grid <= min(act_h - 1, y2b + 6))
-        )
-        near_skel = min_dist_sq <= (head_r * 0.92) ** 2
-        depth_match = np.abs(metric_depths[i] - z_med) <= 0.52
-        raw_mask = in_box & near_skel & depth_match
-        fg_masks[i] = morph_clean_mask(raw_mask)
+                min_dist_sq = np.full((act_h, act_w), 1e9, dtype=np.float32)
+                head_r = max(40.0, 0.65 * float(np.hypot(kps[5, 0] - kps[6, 0], kps[5, 1] - kps[6, 1])))
+                head_cx = 0.35 * float(kps[3, 0] + kps[4, 0]) + 0.30 * float(kps[0, 0])
+                head_cy = 0.35 * float(kps[3, 1] + kps[4, 1]) + 0.30 * float(kps[0, 1]) - 0.14 * head_r
+                hd_sq = ((xx_grid - head_cx) / 1.24) ** 2 + ((yy_grid - head_cy) / 1.28) ** 2
+                min_dist_sq = np.minimum(min_dist_sq, hd_sq)
+                dome_sq = (xx_grid - head_cx) ** 2 + ((yy_grid - head_cy) / 1.15) ** 2
+                min_dist_sq = np.minimum(min_dist_sq, dome_sq * 0.62)
 
-    # 3. Gravity & Ground-Plane Alignment at t=0
-    z0_map = metric_depths[0]
-    X0_cam = (xx_grid - cx) / fx * z0_map
-    Y0_cam = -(yy_grid - cy) / fy * z0_map
-    Z0_cam = -z0_map
-    pts0_cam = np.stack([X0_cam, Y0_cam, Z0_cam], axis=-1)
+                mid_sh_2d = 0.5 * (kps[5, :2] + kps[6, :2])
+                mid_hip_2d = 0.5 * (kps[11, :2] + kps[12, :2])
+                hunch_pt = 0.52 * mid_sh_2d + 0.48 * mid_hip_2d + np.array([0.0, -0.40 * head_r])
+                extra_segs = [
+                    (mid_sh_2d, hunch_pt),
+                    (hunch_pt, mid_hip_2d),
+                ]
+                for a_idx, b_idx in skel_pairs:
+                    extra_segs.append((kps[a_idx, :2], kps[b_idx, :2]))
 
-    ground_cand_mask = (yy_grid > int(act_h * 0.72)) & (~fg_masks[0]) & (z0_map < 6.8)
-    g_pts = pts0_cam[ground_cand_mask]
-    pitch_0 = math.radians(-5.5)
-    cp0, sp0 = math.cos(pitch_0), math.sin(pitch_0)
-    R_c2w_0 = np.array([[1.0, 0.0, 0.0], [0.0, cp0, -sp0], [0.0, sp0, cp0]], dtype=np.float64)
-    if len(g_pts) > 50:
-        rot_g = g_pts @ R_c2w_0.T
-        cam_height_0 = float(-np.percentile(rot_g[:, 1], 22.0))
-        cam_height_0 = float(np.clip(cam_height_0, 0.55, 1.85))
-    else:
-        cam_height_0 = 0.85
-    t_cam_0 = np.array([0.0, cam_height_0, 0.0], dtype=np.float64)
+                for pa_2d, pb_2d in extra_segs:
+                    ax, ay = float(pa_2d[0]), float(pa_2d[1])
+                    bx, by = float(pb_2d[0]), float(pb_2d[1])
+                    abx, aby = bx - ax, by - ay
+                    ab_len_sq = max(1.0, abx * abx + aby * aby)
+                    t_proj = np.clip(((xx_grid - ax) * abx + (yy_grid - ay) * aby) / ab_len_sq, 0.0, 1.0)
+                    px = ax + t_proj * abx
+                    py = ay + t_proj * aby
+                    d_sq = (xx_grid - px) ** 2 + (yy_grid - py) ** 2
+                    min_dist_sq = np.minimum(min_dist_sq, d_sq)
 
-    # 4. Estimate Camera Trajectory via Background Visual Odometry
-    cam_poses = estimate_camera_odometry(
-        crops, metric_depths, fg_masks, fx, fy, cx, cy, R_c2w_0, t_cam_0
-    )
-
-    camera_trajectory = []
-    keyframe_set = set(keyframes)
-    for i, t in enumerate(timestamps):
-        Rk, tk, p_conf = cam_poses[i]
-        camera_trajectory.append(
-            {
-                "time": t,
-                "position": [round(float(tk[0]), 4), round(float(tk[1]), 4), round(float(tk[2]), 4)],
-                "quaternion": mat3_to_quat(Rk),
-                "epistemic_state": "observed" if t in keyframe_set else "interpolated",
-                "pose_confidence": round(float(p_conf), 4),
-            }
-        )
-
-    # 5. Build Static Environment Composite (median static background across frames to inpaint behind moving subject!)
-    ref_idx = n_frames // 2
-    R_ref, t_ref, _ = cam_poses[ref_idx]
-    bg_depth_stack = np.where(fg_masks, np.nan, metric_depths)
-    with np.errstate(all="ignore"):
-        med_bg_depth = np.nanmedian(bg_depth_stack, axis=0)
-    nan_mask = np.isnan(med_bg_depth)
-    if nan_mask.any():
-        for r in range(act_h):
-            row = med_bg_depth[r]
-            nans = np.isnan(row)
-            if nans.any() and (~nans).any():
-                row[nans] = np.interp(np.flatnonzero(nans), np.flatnonzero(~nans), row[~nans])
-        still_nan = np.isnan(med_bg_depth)
-        if still_nan.any():
-            med_bg_depth[still_nan] = float(np.nanmedian(med_bg_depth))
-    med_bg_depth = bilateral_depth_filter_np(med_bg_depth, sigma_range=0.22)
-
-    bg_rgb_stack = np.where(fg_masks[..., None], np.nan, crops.astype(np.float32) / 255.0)
-    with np.errstate(all="ignore"):
-        med_bg_rgb = np.nanmedian(bg_rgb_stack, axis=0)
-    rgb_nans = np.isnan(med_bg_rgb[..., 0])
-    if rgb_nans.any():
-        for ch in range(3):
-            plane = med_bg_rgb[..., ch]
-            for r in range(act_h):
-                row = plane[r]
-                nans = np.isnan(row)
-                if nans.any() and (~nans).any():
-                    row[nans] = np.interp(np.flatnonzero(nans), np.flatnonzero(~nans), row[~nans])
-            if np.isnan(plane).any():
-                plane[np.isnan(plane)] = float(np.nanmedian(plane))
-
-    # Export clean foreground-free static background plate JPEG for ghost-free L4 projective texturing
-    bg_plate_filename = f"{scene_id}.bg_plate.jpg"
-    Image.fromarray(np.clip(med_bg_rgb * 255.0, 0, 255).astype(np.uint8)).save(
-        public_media_dir / bg_plate_filename, quality=91
-    )
-    bg_plate_uri = f"/media/{bg_plate_filename}"
-
-    # Back-project composite static environment into world coordinates
-    Xc_bg = (xx_grid - cx) / fx * med_bg_depth
-    Yc_bg = -(yy_grid - cy) / fy * med_bg_depth
-    Zc_bg = -med_bg_depth
-    bg_cam_pts = np.stack([Xc_bg, Yc_bg, Zc_bg], axis=-1)
-    bg_world_xyz = bg_cam_pts @ R_ref.T + t_ref[None, None, :]
-
-    static_ever_visible = ~np.all(fg_masks, axis=0)
-    Yw = bg_world_xyz[..., 1]
-    Zw = bg_world_xyz[..., 2]  # negative Z into scene
-    dist_z = -Zw
-
-    entities: List[Dict[str, Any]] = []
-    obs_interval_full = [[timestamps[0], timestamps[-1]]]
-
-    # Environment Decomposition:
-    ground_mask = (Yw <= 0.34) & (dist_z <= 9.8) & static_ever_visible
-    ground_ent = build_entity_from_static_region(
-        entity_id="terrain_ground_001",
-        name="Mossy Stone & Forest Floor",
-        category="terrain",
-        generator="procedural_terrain",
-        world_xyz=bg_world_xyz,
-        rgb_01=med_bg_rgb,
-        mask=ground_mask,
-        mesh_stride=6,
-        max_edge_dist=0.72,
-        max_points=1400,
-        confidence=0.89,
-        observed_coverage=0.78,
-        notes="Gravity-aligned ground relief reconstructed from multi-frame background depth median; foreground subject footprint inpainted.",
-        cam_pos=t_ref,
-        extra_params={"roughnessAmp": 0.12, "segments": 18},
-        seed=201,
-    )
-    if ground_ent:
-        ground_ent["evidence"]["observed_intervals"] = obs_interval_full
-        entities.append(ground_ent)
-
-    near_struct_mask = (Yw > 0.22) & (dist_z < 3.85) & static_ever_visible
-    cliff_ent = build_entity_from_static_region(
-        entity_id="cliff_wall_001",
-        name="Foreground Weathered Rock Wall",
-        category="cliff",
-        generator="procedural_cliff",
-        world_xyz=bg_world_xyz,
-        rgb_01=med_bg_rgb,
-        mask=near_struct_mask,
-        mesh_stride=5,
-        max_edge_dist=0.44,
-        max_points=1100,
-        confidence=0.92,
-        observed_coverage=0.56,
-        notes="High-texture foreground rock outcrop at Z ≈ 2.0–3.6m; rear volume unobserved (single-view self-occlusion).",
-        cam_pos=t_ref,
-        uncertainty_regions=[
-            {
-                "id": "cliff_wall_001_backface",
-                "time_range": [timestamps[0], timestamps[-1]],
-                "reason": "self_occlusion_backface",
-                "spatial_sigma_m": [0.12, 0.08, 0.45],
-                "description": "Camera observes frontal stone face only; cliff thickness beyond Z_front is procedurally extrapolated.",
-            }
-        ],
-        extra_params={"cragginess": 0.24, "strataLayers": 5},
-        seed=307,
-    )
-    if cliff_ent:
-        cliff_ent["evidence"]["observed_intervals"] = obs_interval_full
-        entities.append(cliff_ent)
-
-    mid_mask = (Yw > 0.20) & (dist_z >= 3.85) & (dist_z < 6.35) & static_ever_visible
-    mound_ent = build_entity_from_static_region(
-        entity_id="boulder_midground_001",
-        name="Midground Clearing Mound",
-        category="boulder",
-        generator="procedural_boulder",
-        world_xyz=bg_world_xyz,
-        rgb_01=med_bg_rgb,
-        mask=mid_mask,
-        mesh_stride=6,
-        max_edge_dist=0.58,
-        max_points=750,
-        confidence=0.81,
-        observed_coverage=0.52,
-        notes="Midground resting mound / rock cluster in forest clearing (Z ≈ 4.2–6.0m), partially occluded by foreground subject movement.",
-        cam_pos=t_ref,
-        uncertainty_regions=[
-            {
-                "id": "boulder_mid_partial_occ",
-                "time_range": [timestamps[0], timestamps[-1]],
-                "reason": "partial_occlusion",
-                "spatial_sigma_m": [0.18, 0.14, 0.32],
-                "description": "Partially occluded along western edge by crouching foreground subject.",
-            }
-        ],
-        extra_params={"facetDetail": 2},
-        seed=409,
-    )
-    if mound_ent:
-        mound_ent["evidence"]["observed_intervals"] = obs_interval_full
-        entities.append(mound_ent)
-
-    far_mask = (Yw > 0.24) & (dist_z >= 6.35) & static_ever_visible
-    far_ys, far_xs = np.where(far_mask)
-    if len(far_ys) > 120:
-        far_xz = bg_world_xyz[far_ys, far_xs][:, [0, 2]]
-        c0 = np.array([np.percentile(far_xz[:, 0], 25), np.median(far_xz[:, 1])])
-        c1 = np.array([np.percentile(far_xz[:, 0], 75), np.median(far_xz[:, 1])])
-        centers = np.stack([c0, c1], axis=0)
-        labels = np.zeros(len(far_xz), dtype=np.int32)
-        for _ in range(12):
-            d0 = np.sum((far_xz - centers[0]) ** 2, axis=1)
-            d1 = np.sum((far_xz - centers[1]) ** 2, axis=1)
-            labels = (d1 < d0).astype(np.int32)
-            if (labels == 0).any():
-                centers[0] = far_xz[labels == 0].mean(axis=0)
-            if (labels == 1).any():
-                centers[1] = far_xz[labels == 1].mean(axis=0)
-        order = np.argsort(centers[:, 0])
-        for c_rank, cluster_id in enumerate(order):
-            c_mask = np.zeros_like(far_mask)
-            sel = labels == cluster_id
-            c_mask[far_ys[sel], far_xs[sel]] = True
-            c_luma = float(med_bg_rgb[c_mask].mean())
-            low_light = c_luma < 0.14
-            unc_list = []
-            if low_light:
-                unc_list.append(
-                    {
-                        "id": f"woodland_{c_rank + 1:02d}_shadow_ambiguity",
-                        "time_range": [timestamps[0], timestamps[-1]],
-                        "reason": "depth_ambiguity",
-                        "spatial_sigma_m": [0.35, 0.30, 0.92],
-                        "description": (
-                            f"Deep shadow region (mean luma={c_luma:.2f}) in far woodland degrades monocular "
-                            "depth contrast; metric Z carries ±0.92m epistemic variance."
-                        ),
-                    }
+                pad_extra = 18 if shot_detected[i] else 32
+                in_box = (
+                    (xx_grid >= max(0, x1 - 24 - pad_extra))
+                    & (xx_grid <= min(act_w - 1, x2 + 24 + pad_extra))
+                    & (yy_grid >= max(0, y1b - 28 - pad_extra))
+                    & (yy_grid <= min(act_h - 1, y2b + 18 + pad_extra))
                 )
-            tree_ent = build_entity_from_static_region(
-                entity_id=f"woodland_cluster_{c_rank + 1:03d}",
-                name=(
-                    "Moonlit Clearing Canopy (Center-Left)"
-                    if c_rank == 0
-                    else "Shadowed Forest Trunks (East)"
-                ),
-                category="tree",
-                generator="procedural_tree",
+                skel_rad = head_r * (1.32 if shot_detected[i] else 1.55)
+                near_skel = min_dist_sq <= skel_rad ** 2
+                depth_match = (
+                    (shot_depths[i] >= z_med - 0.46)
+                    & (shot_depths[i] <= z_med + 0.30)
+                    & (shot_stab_disp[i] >= core_disp_floor)
+                )
+                raw_fg = morph_clean_mask(in_box & near_skel & depth_match)
+                # Shave 1-pixel background bleed whiskers and isolate skeleton-connected body
+                opened_fg = dilate_mask_np(erode_mask_np(raw_fg, kernel_size=3), kernel_size=3)
+                if opened_fg.sum() < 80:
+                    opened_fg = raw_fg
+                conn_fg = keep_skeleton_connected_mask_np(opened_fg, kps)
+                shot_fg_masks[i] = close_and_fill_small_holes_np(conn_fg, close_kernel=7)
+
+                if shot_secondary_detected[i]:
+                    k2 = shot_secondary_kps_2d[i]
+                    b2 = shot_secondary_boxes[i]
+                    second_dist_sq = np.full((act_h, act_w), 1e9, dtype=np.float32)
+                    second_head_r = max(
+                        32.0,
+                        0.62 * float(np.hypot(k2[5, 0] - k2[6, 0], k2[5, 1] - k2[6, 1])),
+                    )
+                    second_head = (xx_grid - k2[0, 0]) ** 2 + (
+                        (yy_grid - (k2[0, 1] - 0.18 * second_head_r)) / 1.2
+                    ) ** 2
+                    second_dist_sq = np.minimum(second_dist_sq, second_head * 0.65)
+                    for a_idx, b_idx in skel_pairs:
+                        ax, ay = float(k2[a_idx, 0]), float(k2[a_idx, 1])
+                        bx, by = float(k2[b_idx, 0]), float(k2[b_idx, 1])
+                        abx, aby = bx - ax, by - ay
+                        ab_len_sq = max(1.0, abx * abx + aby * aby)
+                        t_proj = np.clip(
+                            ((xx_grid - ax) * abx + (yy_grid - ay) * aby) / ab_len_sq,
+                            0.0,
+                            1.0,
+                        )
+                        d_sq = (xx_grid - (ax + t_proj * abx)) ** 2 + (
+                            yy_grid - (ay + t_proj * aby)
+                        ) ** 2
+                        second_dist_sq = np.minimum(second_dist_sq, d_sq)
+                    second_box = (
+                        (xx_grid >= max(0, b2[0] - 20))
+                        & (xx_grid <= min(act_w - 1, b2[2] + 20))
+                        & (yy_grid >= max(0, b2[1] - 24))
+                        & (yy_grid <= min(act_h - 1, b2[3] + 14))
+                    )
+                    second_core_z = float(
+                        np.median(
+                            [
+                                shot_depths[i, int(np.clip(k2[j, 1], 0, act_h - 1)), int(np.clip(k2[j, 0], 0, act_w - 1))]
+                                for j in (0, 5, 6, 11, 12)
+                            ]
+                        )
+                    )
+                    second_raw = morph_clean_mask(
+                        second_box
+                        & (second_dist_sq <= (second_head_r * 1.26) ** 2)
+                        & (np.abs(shot_depths[i] - second_core_z) <= 0.42)
+                    )
+                    second_mask = close_and_fill_small_holes_np(
+                        keep_skeleton_connected_mask_np(second_raw, k2),
+                        close_kernel=7,
+                    )
+                    shot_fg_masks[i] |= second_mask
+
+            det_areas = [float(shot_fg_masks[k].sum()) for k in range(n_shot) if shot_detected[k]]
+            med_det_area = float(np.median(det_areas)) if det_areas else 0.0
+            for i in range(n_shot):
+                fg_depth_present[i] = bool(
+                    shot_detected[i] or (med_det_area > 0.0 and shot_fg_masks[i].sum() >= 0.34 * med_det_area)
+                )
+
+        fg_masks[s_start:s_end] = shot_fg_masks
+
+        # 4. Per-shot Gravity Alignment & Background Visual Odometry (reset cleanly at each cut)
+        z0_map = shot_depths[0]
+        pts0_cam = np.stack(
+            [(xx_grid - cx) / fx * z0_map, -(yy_grid - cy) / fy * z0_map, -z0_map],
+            axis=-1,
+        )
+        ground_cand_mask = (yy_grid > int(act_h * 0.72)) & (~shot_fg_masks[0]) & (z0_map < 6.8)
+        g_pts = pts0_cam[ground_cand_mask]
+        pitch_0 = math.radians(-5.5)
+        cp0, sp0 = math.cos(pitch_0), math.sin(pitch_0)
+        R_c2w_0 = np.array([[1.0, 0.0, 0.0], [0.0, cp0, -sp0], [0.0, sp0, cp0]], dtype=np.float64)
+        if len(g_pts) > 50:
+            rot_g = g_pts @ R_c2w_0.T
+            cam_height_0 = float(np.clip(-np.percentile(rot_g[:, 1], 22.0), 0.55, 1.85))
+        else:
+            cam_height_0 = 0.85
+        t_cam_0 = np.array([0.0, cam_height_0, 0.0], dtype=np.float64)
+
+        shot_cam_poses = estimate_camera_odometry(
+            shot_crops, shot_depths, shot_fg_masks, fx, fy, cx, cy, R_c2w_0, t_cam_0
+        )
+        for i, t in enumerate(shot_timestamps):
+            Rk, tk, p_conf = shot_cam_poses[i]
+            camera_trajectory.append(
+                {
+                    "time": t,
+                    "position": [round(float(tk[0]), 4), round(float(tk[1]), 4), round(float(tk[2]), 4)],
+                    "quaternion": mat3_to_quat(Rk),
+                    "epistemic_state": "observed" if t in keyframe_set else "interpolated",
+                    "pose_confidence": round(float(p_conf), 4),
+                }
+            )
+
+        # 5. Per-shot Static Background Composite & Zero-Ghosting Harmonic-Inpainted Background Plate
+        ref_local = n_shot // 2
+        R_ref, t_ref, _ = shot_cam_poses[ref_local]
+        dilated_fg_stack = np.stack(
+            [dilate_mask_np(shot_fg_masks[k], kernel_size=15) for k in range(n_shot)], axis=0
+        )
+        fg_sweep_union = dilate_mask_np(np.any(shot_fg_masks, axis=0), kernel_size=15)
+        z_p85_px = np.percentile(shot_depths, 85.0, axis=0)
+        depth_ghost_stack = fg_sweep_union[None, :, :] & (shot_depths < z_p85_px[None, :, :] - 0.35)
+        exclude_bg_stack = dilated_fg_stack | depth_ghost_stack
+
+        bg_depth_stack = np.where(exclude_bg_stack, np.nan, shot_depths)
+        with np.errstate(all="ignore"):
+            med_bg_depth = np.nanmedian(bg_depth_stack, axis=0)
+        depth_hole_mask = np.isnan(med_bg_depth)
+        if depth_hole_mask.any():
+            med_bg_depth = inpaint_2d_harmonic_np(med_bg_depth, depth_hole_mask, iters=95)
+        med_bg_depth = bilateral_depth_filter_np(med_bg_depth, sigma_range=0.24)
+
+        bg_rgb_stack = np.where(exclude_bg_stack[..., None], np.nan, shot_crops.astype(np.float32) / 255.0)
+        with np.errstate(all="ignore"):
+            med_bg_rgb = np.nanmedian(bg_rgb_stack, axis=0)
+        rgb_hole_mask = np.isnan(med_bg_rgb[..., 0])
+        if rgb_hole_mask.any():
+            med_bg_rgb = inpaint_2d_harmonic_np(med_bg_rgb, rgb_hole_mask, iters=95)
+
+        bg_plate_filename = (
+            f"{scene_id}.{shot_id}.bg_plate.jpg" if is_multi_shot else f"{scene_id}.bg_plate.jpg"
+        )
+        Image.fromarray(np.clip(med_bg_rgb * 255.0, 0, 255).astype(np.uint8)).save(
+            public_media_dir / bg_plate_filename, quality=92
+        )
+        shot_bg_plate_uri = f"/media/{bg_plate_filename}"
+        shot_ref_time = round(shot_timestamps[ref_local], 4)
+        if shot_idx == 0:
+            first_bg_plate_uri = shot_bg_plate_uri
+            first_ref_time = shot_ref_time
+
+        # Smooth extreme dark-shadow depth steps so static stage forms a continuous chasm-free 3D surface
+        mesh_bg_depth = np.where(
+            med_bg_depth > 5.8,
+            5.8 + 1.8 * np.tanh((med_bg_depth - 5.8) / 2.8),
+            med_bg_depth,
+        )
+        mesh_bg_depth = gaussian_filter1d_np(
+            gaussian_filter1d_np(mesh_bg_depth, sigma=2.8, axis=0), sigma=2.8, axis=1
+        )
+
+        Xc_bg = (xx_grid - cx) / fx * mesh_bg_depth
+        Yc_bg = -(yy_grid - cy) / fy * mesh_bg_depth
+        Zc_bg = -mesh_bg_depth
+        bg_world_xyz = np.stack([Xc_bg, Yc_bg, Zc_bg], axis=-1) @ R_ref.T + t_ref[None, None, :]
+
+        Yw = bg_world_xyz[..., 1]
+        dist_z = -bg_world_xyz[..., 2]
+
+        shot_entity_ids: List[str] = []
+
+        def register_shot_entity(ent: Optional[Dict[str, Any]]) -> None:
+            if ent is None:
+                return
+            if is_multi_shot:
+                ent["shot_id"] = shot_id
+            ent["evidence"]["observed_intervals"] = obs_interval_shot
+            if ent["is_static"] and ent["transform_track"]:
+                ent["transform_track"][0]["time"] = shot_timestamps[0]
+            entities.append(ent)
+            shot_entity_ids.append(ent["id"])
+
+        # Complete 100% partition of static pixels (zero holes, zero sky chasms, zero unlabeled bands!)
+        ground_mask = Yw <= 0.32
+        register_shot_entity(
+            build_entity_from_static_region(
+                entity_id=f"{id_prefix}terrain_ground_001",
+                name=f"{name_prefix}Ground & Floor Surface",
+                category="terrain",
+                generator="procedural_terrain",
                 world_xyz=bg_world_xyz,
                 rgb_01=med_bg_rgb,
-                mask=c_mask,
-                mesh_stride=7,
-                max_edge_dist=0.95,
-                max_points=950,
-                confidence=0.64 if low_light else 0.77,
-                observed_coverage=0.44,
-                notes="Far-field woodland structure decomposed via 3D K-Means clustering on back-projected depth.",
+                mask=ground_mask,
+                mesh_stride=5,
+                max_edge_dist=1.25,
+                max_points=1400,
+                confidence=0.89,
+                observed_coverage=0.84,
+                notes="Gravity-aligned ground relief reconstructed from per-shot background depth median with 2D harmonic inpainting behind foreground subjects.",
                 cam_pos=t_ref,
-                uncertainty_regions=unc_list,
-                extra_params={
-                    "trunkRadius": 0.24,
-                    "branchCount": 6,
-                    "canopyRadius": 1.65,
-                },
-                seed=503 + c_rank * 41,
+                texture_uri=shot_bg_plate_uri,
+                extra_params={"roughnessAmp": 0.12, "segments": 18},
+                seed=201 + shot_idx * 17,
             )
-            if tree_ent:
-                tree_ent["evidence"]["observed_intervals"] = obs_interval_full
-                entities.append(tree_ent)
+        )
 
-    # 6. Dynamic Articulated Foreground Subject Compilation (`subject_001`)
-    if subject_detected.any():
-        # Lift 17 COCO 2D keypoints into 3D world space across all frames
-        raw_kps_world = np.zeros((n_frames, 17, 3), dtype=np.float64)
-        kp_vis = subject_kps_2d[:, :, 2].copy()
+        near_struct_mask = (~ground_mask) & (dist_z < 3.90)
+        register_shot_entity(
+            build_entity_from_static_region(
+                entity_id=f"{id_prefix}cliff_wall_001",
+                name=f"{name_prefix}Near Structure / Backdrop",
+                category="wall",
+                generator="procedural_wall",
+                world_xyz=bg_world_xyz,
+                rgb_01=med_bg_rgb,
+                mask=near_struct_mask,
+                mesh_stride=4,
+                max_edge_dist=1.15,
+                max_points=1100,
+                confidence=0.92,
+                observed_coverage=0.72,
+                notes="Continuous foreground rock/wall surface at Z ≈ 1.8–3.9m seamlessly inpainted behind foreground subject.",
+                cam_pos=t_ref,
+                texture_uri=shot_bg_plate_uri,
+                uncertainty_regions=[
+                    {
+                        "id": f"{id_prefix}cliff_wall_001_backface",
+                        "time_range": [shot_timestamps[0], shot_timestamps[-1]],
+                        "reason": "self_occlusion_backface",
+                        "spatial_sigma_m": [0.12, 0.08, 0.45],
+                        "description": "Camera observes frontal face only; thickness beyond Z_front is procedurally extrapolated.",
+                    }
+                ],
+                extra_params={"thickness": 0.28},
+                seed=307 + shot_idx * 19,
+            )
+        )
 
-        for i in range(n_frames):
-            Rk, tk, _ = cam_poses[i]
-            if not subject_detected[i]:
-                if i > 0:
-                    raw_kps_world[i] = raw_kps_world[i - 1]
-                continue
+        mid_mask = (~ground_mask) & (dist_z >= 3.90) & (dist_z < 6.10)
+        mid_rgb = med_bg_rgb[mid_mask]
+        mid_green_fraction = (
+            float(
+                np.mean(
+                    (mid_rgb[:, 1] > mid_rgb[:, 0] * 1.08)
+                    & (mid_rgb[:, 1] > mid_rgb[:, 2] * 0.98)
+                    & (mid_rgb[:, 1] > 0.08)
+                )
+            )
+            if len(mid_rgb)
+            else 0.0
+        )
+        mid_is_woodland = mid_green_fraction > 0.14
+        register_shot_entity(
+            build_entity_from_static_region(
+                entity_id=f"{id_prefix}{'woodland' if mid_is_woodland else 'midground_structure'}_001",
+                name=f"{name_prefix}{'Midground Woodland' if mid_is_woodland else 'Midground Structure'}",
+                category="tree" if mid_is_woodland else "wall",
+                generator="procedural_tree" if mid_is_woodland else "procedural_wall",
+                world_xyz=bg_world_xyz,
+                rgb_01=med_bg_rgb,
+                mask=mid_mask,
+                mesh_stride=5,
+                max_edge_dist=1.35,
+                max_points=750,
+                confidence=0.81,
+                observed_coverage=0.62,
+                notes=(
+                    "Midground vegetation inferred from green-pixel coverage."
+                    if mid_is_woodland
+                    else "Midground non-vegetation structure inferred from per-shot color and depth."
+                ),
+                cam_pos=t_ref,
+                texture_uri=shot_bg_plate_uri,
+                uncertainty_regions=[
+                    {
+                        "id": f"{id_prefix}boulder_mid_partial_occ",
+                        "time_range": [shot_timestamps[0], shot_timestamps[-1]],
+                        "reason": "partial_occlusion",
+                        "spatial_sigma_m": [0.18, 0.14, 0.32],
+                        "description": "Partially occluded by foreground subject movement within this shot.",
+                    }
+                ],
+                extra_params=(
+                    {"trunkRadius": 0.2, "branchCount": 5, "canopyRadius": 1.15}
+                    if mid_is_woodland
+                    else {"thickness": 0.22}
+                ),
+                seed=409 + shot_idx * 23,
+            )
+        )
 
-            kps2d = subject_kps_2d[i]
-            # Anchor subject depth band from nose + shoulders so background pixels never pull limbs away
-            anchor_zs = []
-            for j in (0, 5, 6):
-                u_j = int(np.clip(kps2d[j, 0], 0, act_w - 1))
-                v_j = int(np.clip(kps2d[j, 1], 0, act_h - 1))
-                anchor_zs.append(float(metric_depths[i, v_j, u_j]))
-            z_torso = float(np.median(anchor_zs))
+        far_mask = ~(ground_mask | near_struct_mask | mid_mask)
+        far_ys, far_xs = np.where(far_mask)
+        far_labels = np.zeros(0, dtype=np.int32)
+        far_order = np.zeros(0, dtype=np.int32)
+        far_cluster_is_woodland: Dict[int, bool] = {}
+        if len(far_ys) > 40:
+            far_xz = bg_world_xyz[far_ys, far_xs][:, [0, 2]]
+            c0 = np.array([np.percentile(far_xz[:, 0], 25), np.median(far_xz[:, 1])])
+            c1 = np.array([np.percentile(far_xz[:, 0], 75), np.median(far_xz[:, 1])])
+            centers = np.stack([c0, c1], axis=0)
+            far_labels = np.zeros(len(far_xz), dtype=np.int32)
+            for _ in range(12):
+                d0 = np.sum((far_xz - centers[0]) ** 2, axis=1)
+                d1 = np.sum((far_xz - centers[1]) ** 2, axis=1)
+                far_labels = (d1 < d0).astype(np.int32)
+                if (far_labels == 0).any():
+                    centers[0] = far_xz[far_labels == 0].mean(axis=0)
+                if (far_labels == 1).any():
+                    centers[1] = far_xz[far_labels == 1].mean(axis=0)
+            far_order = np.argsort(centers[:, 0])
+            for c_rank, cluster_id in enumerate(far_order):
+                c_mask = np.zeros_like(far_mask)
+                sel = far_labels == cluster_id
+                c_mask[far_ys[sel], far_xs[sel]] = True
+                if not c_mask.any():
+                    continue
+                c_luma = float(med_bg_rgb[c_mask].mean())
+                cluster_rgb = med_bg_rgb[c_mask]
+                green_fraction = float(
+                    np.mean(
+                        (cluster_rgb[:, 1] > cluster_rgb[:, 0] * 1.08)
+                        & (cluster_rgb[:, 1] > cluster_rgb[:, 2] * 0.98)
+                        & (cluster_rgb[:, 1] > 0.08)
+                    )
+                )
+                is_woodland = green_fraction > 0.14
+                far_cluster_is_woodland[int(cluster_id)] = is_woodland
+                low_light = c_luma < 0.14
+                unc_list = []
+                if low_light:
+                    unc_list.append(
+                        {
+                            "id": f"{id_prefix}woodland_{c_rank + 1:02d}_shadow_ambiguity",
+                            "time_range": [shot_timestamps[0], shot_timestamps[-1]],
+                            "reason": "depth_ambiguity",
+                            "spatial_sigma_m": [0.35, 0.30, 0.92],
+                            "description": (
+                                f"Deep shadow region (mean luma={c_luma:.2f}) in far field degrades monocular "
+                                "depth contrast; metric Z carries ±0.92m epistemic variance."
+                            ),
+                        }
+                    )
+                register_shot_entity(
+                    build_entity_from_static_region(
+                        entity_id=f"{id_prefix}{'woodland' if is_woodland else 'far_structure'}_cluster_{c_rank + 1:03d}",
+                        name=(
+                            f"{name_prefix}{'Woodland' if is_woodland else 'Far Background'} Cluster (Left)"
+                            if c_rank == 0
+                            else f"{name_prefix}{'Woodland' if is_woodland else 'Far Background'} Cluster (Right)"
+                        ),
+                        category="tree" if is_woodland else "wall",
+                        generator="procedural_tree" if is_woodland else "procedural_wall",
+                        world_xyz=bg_world_xyz,
+                        rgb_01=med_bg_rgb,
+                        mask=c_mask,
+                        mesh_stride=6,
+                        max_edge_dist=1.65,
+                        max_points=950,
+                        confidence=0.64 if low_light else 0.77,
+                        observed_coverage=0.52,
+                        notes=(
+                            "Far-field vegetation cluster inferred from green-pixel coverage."
+                            if is_woodland
+                            else "Far-field non-vegetation structure inferred from per-shot color and depth clustering."
+                        ),
+                        cam_pos=t_ref,
+                        texture_uri=shot_bg_plate_uri,
+                        uncertainty_regions=unc_list,
+                        extra_params=(
+                            {"trunkRadius": 0.24, "branchCount": 6, "canopyRadius": 1.65}
+                            if is_woodland
+                            else {"thickness": 0.2}
+                        ),
+                        seed=503 + shot_idx * 31 + c_rank * 41,
+                    )
+                )
 
-            for j in range(17):
-                uj = float(np.clip(kps2d[j, 0], 0, act_w - 1))
-                vj = float(np.clip(kps2d[j, 1], 0, act_h - 1))
-                # Sample 5x5 patch minimum depth near joint (foreground bias prevents edge depth bleeding!)
-                ui, vi = int(round(uj)), int(round(vj))
-                patch_z = metric_depths[
-                    i,
-                    max(0, vi - 3) : min(act_h, vi + 4),
-                    max(0, ui - 3) : min(act_w, ui + 4),
-                ]
-                zj = float(np.percentile(patch_z, 25.0))
-                # Clamp anatomical offsets relative to torso depth:
-                # Nose/wrists slightly forward (-0.22m), hips/ankles slightly further back (+0.32m)
-                if j in (0, 1, 2, 9, 10):
-                    zj = float(np.clip(zj, z_torso - 0.32, z_torso + 0.20))
-                elif j in (11, 12, 13, 14, 15, 16):
-                    zj = float(np.clip(zj, z_torso - 0.10, z_torso + 0.42))
+        # Build complete per-shot static segmentation label map for SAM 2 masks video (zero black holes!)
+        shot_static_lbl = np.full((act_h, act_w), 2, dtype=np.int32)
+        shot_static_lbl[ground_mask] = 1
+        shot_static_lbl[mid_mask] = 4 if mid_is_woodland else 2
+        if len(far_ys) > 40:
+            for c_rank, cluster_id in enumerate(far_order):
+                sel = far_labels == cluster_id
+                shot_static_lbl[far_ys[sel], far_xs[sel]] = (
+                    4 + c_rank if far_cluster_is_woodland.get(int(cluster_id), False) else 2
+                )
+        shot_static_lbl[near_struct_mask] = 2
+        static_label_maps_per_frame[s_start:s_end] = shot_static_lbl[None, :, :]
+
+        # 6. Per-shot Dynamic Articulated Foreground Subject Compilation
+        if shot_detected.any():
+            raw_kps_world = np.zeros((n_shot, 17, 3), dtype=np.float64)
+            kp_vis = shot_kps_2d[:, :, 2].copy()
+            has_kp_frame = np.zeros(n_shot, dtype=bool)
+
+            for i in range(n_shot):
+                Rk, tk, _ = shot_cam_poses[i]
+                if not shot_detected[i]:
+                    continue
+                has_kp_frame[i] = True
+                kps2d = shot_kps_2d[i]
+                anchor_zs = []
+                for j in (0, 5, 6):
+                    u_j = int(np.clip(kps2d[j, 0], 0, act_w - 1))
+                    v_j = int(np.clip(kps2d[j, 1], 0, act_h - 1))
+                    anchor_zs.append(float(shot_depths[i, v_j, u_j]))
+                z_torso = float(np.median(anchor_zs))
+
+                for j in range(17):
+                    uj = float(np.clip(kps2d[j, 0], 0, act_w - 1))
+                    vj = float(np.clip(kps2d[j, 1], 0, act_h - 1))
+                    ui, vi = int(round(uj)), int(round(vj))
+                    patch_z = shot_depths[
+                        i,
+                        max(0, vi - 3) : min(act_h, vi + 4),
+                        max(0, ui - 3) : min(act_w, ui + 4),
+                    ]
+                    zj = float(np.percentile(patch_z, 25.0))
+                    if j in (0, 1, 2, 9, 10):
+                        zj = float(np.clip(zj, z_torso - 0.32, z_torso + 0.20))
+                    elif j in (11, 12, 13, 14, 15, 16):
+                        zj = float(np.clip(zj, z_torso - 0.10, z_torso + 0.42))
+                    else:
+                        zj = float(np.clip(zj, z_torso - 0.25, z_torso + 0.30))
+                    p_cam = np.array([(uj - cx) / fx * zj, -(vj - cy) / fy * zj, -zj], dtype=np.float64)
+                    raw_kps_world[i, j] = Rk @ p_cam + tk
+
+            # Linearly interpolate any undetected pose frames inside the shot
+            det_indices = np.flatnonzero(has_kp_frame)
+            t_all_f = np.arange(n_shot, dtype=np.float64)
+            t_det_f = det_indices.astype(np.float64)
+            for j_kp in range(17):
+                for c_xyz in range(3):
+                    raw_kps_world[:, j_kp, c_xyz] = np.interp(
+                        t_all_f, t_det_f, raw_kps_world[det_indices, j_kp, c_xyz]
+                    )
+                interp_v = np.interp(t_all_f, t_det_f, kp_vis[det_indices, j_kp])
+                kp_vis[:, j_kp] = np.where(has_kp_frame, kp_vis[:, j_kp], interp_v * 0.72)
+
+            smooth_kps_world = confidence_weighted_smooth_pose(raw_kps_world, kp_vis, sigma=1.8)
+            kp_vis_smooth = gaussian_filter1d_np(kp_vis, sigma=1.0, axis=0)
+
+            roots_world = np.zeros((n_shot, 3), dtype=np.float64)
+            yaws_world = np.zeros(n_shot, dtype=np.float64)
+            for i in range(n_shot):
+                kw = smooth_kps_world[i]
+                mid_sh = 0.5 * (kw[5] + kw[6])
+                mid_hip = 0.5 * (kw[11] + kw[12])
+                shoulder_conf = float(np.mean(kp_vis_smooth[i, 5:7]))
+                hip_conf = float(np.mean(kp_vis_smooth[i, 11:13]))
+                hip_mix = 0.35 * float(np.clip((hip_conf - 0.12) / 0.55, 0.0, 1.0))
+                torso_center = (1.0 - hip_mix) * mid_sh + hip_mix * mid_hip
+                roots_world[i] = torso_center
+
+                # Body heading follows the shoulder/hip line. The nose only resolves
+                # the 180-degree ambiguity; head turns cannot rotate the whole rig.
+                shoulder_axis = kw[5] - kw[6]
+                hip_axis = kw[11] - kw[12]
+                body_axis = shoulder_axis * max(0.2, shoulder_conf) + hip_axis * max(0.0, hip_conf) * 0.35
+                torso_up = mid_sh - mid_hip if hip_conf >= 0.32 else np.array([0.0, 1.0, 0.0])
+                fwd = np.cross(body_axis, torso_up)
+                if np.linalg.norm(fwd[[0, 2]]) > 0.02:
+                    nose_dir = kw[0] - mid_sh
+                    yaws_world[i] = resolve_body_yaw(
+                        fwd, nose_dir, float(yaws_world[i - 1]) if i > 0 else None
+                    )
+                elif i > 0:
+                    yaws_world[i] = yaws_world[i - 1]
+
+            roots_world = gaussian_filter1d_np(roots_world, sigma=1.2, axis=0)
+            yaws_world = gaussian_filter1d_np(np.unwrap(yaws_world), sigma=1.5, axis=0)
+
+            all_local_kps_list: List[np.ndarray] = []
+            subj_track: List[Dict[str, Any]] = []
+            low_lower_limb_frames: List[float] = []
+
+            for i, t in enumerate(shot_timestamps):
+                yaw_i = float(yaws_world[i])
+                ci, si = math.cos(-yaw_i), math.sin(-yaw_i)
+                R_inv_i = np.array([[ci, 0.0, si], [0.0, 1.0, 0.0], [-si, 0.0, ci]], dtype=np.float64)
+                root_i = roots_world[i]
+                local_kps = (smooth_kps_world[i] - root_i[None, :]) @ R_inv_i.T
+                all_local_kps_list.append(local_kps)
+
+                lower_vis = float(np.mean(kp_vis_smooth[i, 13:17]))
+                if lower_vis < 0.55:
+                    low_lower_limb_frames.append(t)
+
+                half_y = 0.5 * yaw_i
+                quat_i = [0.0, round(math.sin(half_y), 6), 0.0, round(math.cos(half_y), 6)]
+                is_vis_fg = bool(shot_detected[i] or fg_depth_present[i])
+                if shot_detected[i]:
+                    conf_i = float(shot_scores[i]) * (0.78 + 0.22 * float(np.mean(kp_vis_smooth[i, :13])))
+                elif is_vis_fg:
+                    conf_i = 0.74
                 else:
-                    zj = float(np.clip(zj, z_torso - 0.25, z_torso + 0.30))
+                    conf_i = 0.45
 
-                p_cam = np.array([(uj - cx) / fx * zj, -(vj - cy) / fy * zj, -zj], dtype=np.float64)
-                raw_kps_world[i, j] = Rk @ p_cam + tk
+                kps_payload = [
+                    [
+                        round(float(local_kps[j, 0]), 4),
+                        round(float(local_kps[j, 1]), 4),
+                        round(float(local_kps[j, 2]), 4),
+                        round(float(kp_vis_smooth[i, j]), 4),
+                    ]
+                    for j in range(17)
+                ]
 
-        # Temporal Savitzky-Golay / Gaussian smoothing of 3D skeleton preserving dynamic motion
-        smooth_kps_world = gaussian_filter1d_np(raw_kps_world, sigma=1.15, axis=0)
-        kp_vis_smooth = gaussian_filter1d_np(kp_vis, sigma=1.0, axis=0)
+                subj_track.append(
+                    {
+                        "time": t,
+                        "position": [
+                            round(float(root_i[0]), 4),
+                            round(float(root_i[1]), 4),
+                            round(float(root_i[2]), 4),
+                        ],
+                        "quaternion": quat_i,
+                        "epistemic_state": (
+                            "observed"
+                            if (shot_detected[i] and t in keyframe_set)
+                            else ("interpolated" if is_vis_fg else "occluded_inferred")
+                        ),
+                        "confidence": round(min(0.99, max(0.25, conf_i)), 4),
+                        "position_sigma_m": [
+                            0.05 if shot_detected[i] else (0.09 if is_vis_fg else 0.16),
+                            round(0.04 + (1.0 - lower_vis) * 0.14, 4),
+                            0.09 if shot_detected[i] else (0.13 if is_vis_fg else 0.22),
+                        ],
+                        "keypoints_3d": kps_payload,
+                    }
+                )
 
-        # Compute entity root trajectory (centered under pelvis/shoulders on local floor contact)
-        roots_world = np.zeros((n_frames, 3), dtype=np.float64)
-        yaws_world = np.zeros(n_frames, dtype=np.float64)
-        for i in range(n_frames):
-            kw = smooth_kps_world[i]
-            mid_sh = 0.5 * (kw[5] + kw[6])
-            mid_hip = 0.5 * (kw[11] + kw[12])
-            center_xz = 0.45 * mid_sh + 0.55 * mid_hip
-            lowest_y = float(np.min(kw[:, 1])) - 0.04
-            roots_world[i] = np.array([center_xz[0], lowest_y, center_xz[2]], dtype=np.float64)
+            best_f = int(np.argmax(shot_scores * np.maximum(1, shot_fg_masks.sum(axis=(1, 2)))))
+            R_bf, t_bf, _ = shot_cam_poses[best_f]
+            z_bf = shot_depths[best_f]
+            rgb_bf = shot_crops[best_f].astype(np.float32) / 255.0
+            mask_bf = shot_fg_masks[best_f]
+            local_kps_bf = all_local_kps_list[best_f]
+            kp_vis_bf = kp_vis_smooth[best_f]
 
-            # Facing vector from hips/shoulders toward head/camera
-            fwd = kw[0] - mid_hip
-            if math.hypot(fwd[0], fwd[2]) > 0.05:
-                yaws_world[i] = math.atan2(float(fwd[0]), float(fwd[2]))
-            elif i > 0:
-                yaws_world[i] = yaws_world[i - 1]
+            root_bf = roots_world[best_f]
+            yaw_bf = float(yaws_world[best_f])
+            cy_b, sy_b = math.cos(-yaw_bf), math.sin(-yaw_bf)
+            R_inv_yaw = np.array([[cy_b, 0.0, sy_b], [0.0, 1.0, 0.0], [-sy_b, 0.0, cy_b]], dtype=np.float64)
+            R_yaw_bf = R_inv_yaw.T
 
-        roots_world = gaussian_filter1d_np(roots_world, sigma=1.2, axis=0)
-        yaws_world = gaussian_filter1d_np(np.unwrap(yaws_world), sigma=1.5, axis=0)
+            kps_cam_bf = (smooth_kps_world[best_f] - t_bf[None, :]) @ R_bf
+            z_kp_bf = np.maximum(0.4, -kps_cam_bf[:, 2])
+            u_kp_bf = kps_cam_bf[:, 0] / z_kp_bf * fx + cx
+            v_kp_bf = -kps_cam_bf[:, 1] / z_kp_bf * fy + cy
 
-        # Precompute entity-local 3D keypoints across all frames & build temporal track
-        all_local_kps_list: List[np.ndarray] = []
-        subj_track: List[Dict[str, Any]] = []
-        low_lower_limb_frames: List[float] = []
+            z_torso_med_bf = float(np.median(z_kp_bf[[0, 5, 6]]))
+            clamped_depth_bf = z_bf.copy()
+            ys_fg, xs_fg = np.where(mask_bf)
+            if len(ys_fg) > 0:
+                xf = xs_fg.astype(np.float64)
+                yf = ys_fg.astype(np.float64)
+                bone_segs = [
+                    (0, 5), (0, 6), (3, 4), (5, 6), (11, 12),
+                    (5, 11), (6, 12), (5, 7), (7, 9), (6, 8),
+                    (8, 10), (11, 13), (13, 15), (12, 14), (14, 16),
+                ]
+                best_d2 = np.full(len(xf), 1e12, dtype=np.float64)
+                env_z = np.full(len(xf), z_torso_med_bf, dtype=np.float64)
+                for ja, jb in bone_segs:
+                    ax, ay, az = float(u_kp_bf[ja]), float(v_kp_bf[ja]), float(z_kp_bf[ja])
+                    bx, by, bz = float(u_kp_bf[jb]), float(v_kp_bf[jb]), float(z_kp_bf[jb])
+                    dx_s, dy_s = bx - ax, by - ay
+                    denom = max(1.0, dx_s * dx_s + dy_s * dy_s)
+                    t_seg = np.clip(((xf - ax) * dx_s + (yf - ay) * dy_s) / denom, 0.0, 1.0)
+                    d2 = (xf - (ax + t_seg * dx_s)) ** 2 + (yf - (ay + t_seg * dy_s)) ** 2
+                    z_seg = az + t_seg * (bz - az)
+                    closer = d2 < best_d2
+                    best_d2[closer] = d2[closer]
+                    env_z[closer] = z_seg[closer]
 
-        for i, t in enumerate(timestamps):
-            yaw_i = float(yaws_world[i])
-            ci, si = math.cos(-yaw_i), math.sin(-yaw_i)
-            R_inv_i = np.array([[ci, 0.0, si], [0.0, 1.0, 0.0], [-si, 0.0, ci]], dtype=np.float64)
-            local_kps = (smooth_kps_world[i] - roots_world[i][None, :]) @ R_inv_i.T
-            all_local_kps_list.append(local_kps)
+                # Build background-free anatomical depth base so hair/silhouette rims never spike backward
+                core_fg = mask_bf & (z_bf <= z_torso_med_bf + 0.22)
+                if core_fg.sum() >= 40:
+                    z_seed = np.where(core_fg, z_bf, z_torso_med_bf)
+                    z_harm = inpaint_2d_harmonic_np(z_seed, ~core_fg, iters=36)
+                    z_anat_smooth = gaussian_filter1d_np(
+                        gaussian_filter1d_np(z_harm, sigma=4.5, axis=0), sigma=4.5, axis=1
+                    )
+                    z_ref_fg = 0.76 * z_anat_smooth[ys_fg, xs_fg] + 0.24 * env_z
+                else:
+                    z_ref_fg = env_z
 
-            lower_vis = float(np.mean(kp_vis_smooth[i, 13:17]))
-            if lower_vis < 0.55:
-                low_lower_limb_frames.append(t)
+                clamped_depth_bf[ys_fg, xs_fg] = z_ref_fg + np.clip(
+                    z_bf[ys_fg, xs_fg] - z_ref_fg, -0.065, 0.048
+                )
 
-            half_y = 0.5 * yaw_i
-            quat_i = [0.0, round(math.sin(half_y), 6), 0.0, round(math.cos(half_y), 6)]
-            conf_i = float(subject_scores[i]) * (0.78 + 0.22 * float(np.mean(kp_vis_smooth[i, :13])))
+            eroded_fg_bf = erode_mask_np(mask_bf, kernel_size=3)
+            if eroded_fg_bf.sum() < 120:
+                eroded_fg_bf = mask_bf
 
-            kps_payload = [
+            # Export clean foreground-dilated subject UV atlases (zero background rim bleed!)
+            subj_front_filename = (
+                f"{scene_id}.{shot_id}.subj_front.jpg" if is_multi_shot else f"{scene_id}.subj_front.jpg"
+            )
+            front_dilated_rgb = dilate_foreground_rgb_atlas(rgb_bf, mask_bf, pad_iters=22)
+            Image.fromarray(np.clip(front_dilated_rgb * 255.0, 0, 255).astype(np.uint8)).save(
+                public_media_dir / subj_front_filename, quality=93
+            )
+            subj_front_uri = f"/media/{subj_front_filename}"
+
+            subj_dual_filename = (
+                f"{scene_id}.{shot_id}.subj_atlas.jpg" if is_multi_shot else f"{scene_id}.subj_atlas.jpg"
+            )
+            export_subject_dual_atlas_jpg(rgb_bf, mask_bf, public_media_dir / subj_dual_filename)
+            subj_dual_uri = f"/media/{subj_dual_filename}"
+
+            pts_bf_cam = np.stack(
                 [
-                    round(float(local_kps[j, 0]), 4),
-                    round(float(local_kps[j, 1]), 4),
-                    round(float(local_kps[j, 2]), 4),
-                    round(float(kp_vis_smooth[i, j]), 4),
+                    (xx_grid - cx) / fx * clamped_depth_bf,
+                    -(yy_grid - cy) / fy * clamped_depth_bf,
+                    -clamped_depth_bf,
+                ],
+                axis=-1,
+            )
+            pts_bf_world = pts_bf_cam @ R_bf.T + t_bf[None, None, :]
+            pts_bf_local = (pts_bf_world - root_bf[None, None, :]) @ R_inv_yaw.T
+
+            subj_pts, subj_cols = sample_point_cloud_from_mask(
+                pts_bf_local,
+                rgb_bf,
+                eroded_fg_bf,
+                origin_world=np.zeros(3),
+                max_points=1800,
+                seed=777 + shot_idx * 13,
+            )
+
+            ref_kps_bf_payload = [
+                [
+                    round(float(local_kps_bf[j, 0]), 4),
+                    round(float(local_kps_bf[j, 1]), 4),
+                    round(float(local_kps_bf[j, 2]), 4),
+                    round(float(kp_vis_bf[j]), 4),
                 ]
                 for j in range(17)
             ]
 
-            subj_track.append(
-                {
-                    "time": t,
-                    "position": [
-                        round(float(roots_world[i, 0]), 4),
-                        round(float(roots_world[i, 1]), 4),
-                        round(float(roots_world[i, 2]), 4),
+            subj_mesh_res = build_grid_mesh_from_mask(
+                pts_bf_world,
+                rgb_bf,
+                eroded_fg_bf,
+                stride=2,
+                max_edge_dist=0.52,
+                cam_pos=t_bf,
+                min_grazing_cos=0.0,
+            )
+            subj_recon_mesh: Optional[Dict[str, Any]] = None
+            if subj_mesh_res is not None:
+                Vs_world, Fs, VCs, UVs_s = subj_mesh_res
+                Vs_local = (Vs_world - root_bf[None, :]) @ R_inv_yaw.T
+                Vs_local = laplacian_smooth_mesh(Vs_local, Fs, iterations=2, lam=0.28)
+                VCs_boost = np.clip(VCs * 1.20 + 0.02, 0.0, 1.0)
+                subj_recon_mesh = {
+                    "vertices": [
+                        [round(float(v[0]), 4), round(float(v[1]), 4), round(float(v[2]), 4)]
+                        for v in Vs_local
                     ],
-                    "quaternion": quat_i,
-                    "epistemic_state": "observed" if t in keyframe_set else "interpolated",
-                    "confidence": round(min(0.99, conf_i), 4),
-                    "position_sigma_m": [
-                        0.05,
-                        round(0.04 + (1.0 - lower_vis) * 0.14, 4),
-                        0.09,
+                    "faces": [[int(f[0]), int(f[1]), int(f[2])] for f in Fs],
+                    "uvs": [[round(float(uv[0]), 4), round(float(uv[1]), 4)] for uv in UVs_s],
+                    "texture_uri": subj_front_uri,
+                    "vertex_colors": [
+                        [round(float(c[0]), 4), round(float(c[1]), 4), round(float(c[2]), 4)]
+                        for c in VCs_boost
                     ],
-                    "keypoints_3d": kps_payload,
+                    "ref_keypoints_3d": ref_kps_bf_payload,
                 }
+
+            z_torso_ref = float(np.median(z_kp_bf[[0, 5, 6]]))
+            m_per_px = z_torso_ref / max(1.0, fx)
+
+            def measure_bone_halfwidth_m(ja: int, jb: int, fallback_m: float, lo_m: float, hi_m: float) -> float:
+                pa = np.array([u_kp_bf[ja], v_kp_bf[ja]], dtype=np.float64)
+                pb = np.array([u_kp_bf[jb], v_kp_bf[jb]], dtype=np.float64)
+                d_px = pb - pa
+                L_px = float(np.linalg.norm(d_px))
+                if L_px < 5.0 or not mask_bf.any():
+                    return float(np.clip(fallback_m, lo_m, hi_m))
+                n_px = np.array([-d_px[1], d_px[0]], dtype=np.float64) / L_px
+                widths_px: List[float] = []
+                for s in (0.28, 0.42, 0.55, 0.70):
+                    mid = (1.0 - s) * pa + s * pb
+                    mi_x, mi_y = int(round(mid[0])), int(round(mid[1]))
+                    if mi_x < 0 or mi_x >= act_w or mi_y < 0 or mi_y >= act_h or not mask_bf[mi_y, mi_x]:
+                        continue
+                    d_pos = 0.0
+                    for step in range(1, 75):
+                        sx = int(round(mid[0] + n_px[0] * step))
+                        sy = int(round(mid[1] + n_px[1] * step))
+                        if sx < 0 or sx >= act_w or sy < 0 or sy >= act_h or not mask_bf[sy, sx]:
+                            break
+                        d_pos = float(step)
+                    d_neg = 0.0
+                    for step in range(1, 75):
+                        sx = int(round(mid[0] - n_px[0] * step))
+                        sy = int(round(mid[1] - n_px[1] * step))
+                        if sx < 0 or sx >= act_w or sy < 0 or sy >= act_h or not mask_bf[sy, sx]:
+                            break
+                        d_neg = float(step)
+                    half_px = min(0.5 * (d_pos + d_neg), 1.45 * min(d_pos, d_neg) + 2.0)
+                    widths_px.append(half_px)
+                if not widths_px:
+                    return float(np.clip(fallback_m, lo_m, hi_m))
+                return float(np.clip(float(np.median(widths_px)) * m_per_px, lo_m, hi_m))
+
+            sh_span_3d = float(np.linalg.norm(local_kps_bf[5] - local_kps_bf[6]))
+            hip_span_3d = float(np.linalg.norm(local_kps_bf[11] - local_kps_bf[12]))
+            ear_span_3d = float(np.linalg.norm(local_kps_bf[3] - local_kps_bf[4]))
+
+            head_r_m = float(np.clip(max(0.112, ear_span_3d * 0.64), 0.108, 0.142))
+            chest_rx_m = float(np.clip(sh_span_3d * 0.56, 0.145, 0.225))
+            waist_rx_m = float(np.clip(max(hip_span_3d * 0.54, chest_rx_m * 0.68), 0.105, chest_rx_m * 0.82))
+            u_arm_m = 0.5 * (
+                measure_bone_halfwidth_m(5, 7, 0.044, 0.036, 0.056)
+                + measure_bone_halfwidth_m(6, 8, 0.044, 0.036, 0.056)
+            )
+            f_arm_m = 0.5 * (
+                measure_bone_halfwidth_m(7, 9, 0.035, 0.028, 0.046)
+                + measure_bone_halfwidth_m(8, 10, 0.035, 0.028, 0.046)
+            )
+            thigh_m = 0.5 * (
+                measure_bone_halfwidth_m(11, 13, 0.056, 0.046, 0.070)
+                + measure_bone_halfwidth_m(12, 14, 0.056, 0.046, 0.070)
+            )
+            shin_m = 0.5 * (
+                measure_bone_halfwidth_m(13, 15, 0.040, 0.032, 0.050)
+                + measure_bone_halfwidth_m(14, 16, 0.040, 0.050, 0.050)
             )
 
-        # Select cleanest high-confidence keyframe for geometry & silhouette synthesis
-        best_f = int(np.argmax(subject_scores * fg_masks.sum(axis=(1, 2))))
-        R_bf, t_bf, _ = cam_poses[best_f]
-        z_bf = metric_depths[best_f]
-        rgb_bf = crops[best_f].astype(np.float32) / 255.0
-        mask_bf = fg_masks[best_f]
-        local_kps_bf = all_local_kps_list[best_f]
-        kp_vis_bf = kp_vis_smooth[best_f]
-
-        root_bf = roots_world[best_f]
-        yaw_bf = float(yaws_world[best_f])
-        cy_b, sy_b = math.cos(-yaw_bf), math.sin(-yaw_bf)
-        R_inv_yaw = np.array([[cy_b, 0.0, sy_b], [0.0, 1.0, 0.0], [-sy_b, 0.0, cy_b]], dtype=np.float64)
-        R_yaw_bf = R_inv_yaw.T  # Entity-local -> World rotation (+yaw_bf around Y)
-
-        # Clamp foreground depth to a 3D skeletal bone-segment depth envelope so background
-        # forest depths (5-8m) near silhouette boundaries can never create backward spikes!
-        kps_cam_bf = (smooth_kps_world[best_f] - t_bf[None, :]) @ R_bf
-        z_kp_bf = np.maximum(0.4, -kps_cam_bf[:, 2])
-        u_kp_bf = kps_cam_bf[:, 0] / z_kp_bf * fx + cx
-        v_kp_bf = -kps_cam_bf[:, 1] / z_kp_bf * fy + cy
-
-        clamped_depth_bf = z_bf.copy()
-        ys_fg, xs_fg = np.where(mask_bf)
-        if len(ys_fg) > 0:
-            xf = xs_fg.astype(np.float64)
-            yf = ys_fg.astype(np.float64)
-            bone_segs = [
-                (0, 5), (0, 6), (3, 4), (5, 6), (11, 12),
-                (5, 11), (6, 12), (5, 7), (7, 9), (6, 8),
-                (8, 10), (11, 13), (13, 15), (12, 14), (14, 16),
-            ]
-            best_d2 = np.full(len(xf), 1e12, dtype=np.float64)
-            env_z = np.full(len(xf), float(np.median(z_kp_bf[[0, 5, 6]])), dtype=np.float64)
-            for ja, jb in bone_segs:
-                ax, ay, az = float(u_kp_bf[ja]), float(v_kp_bf[ja]), float(z_kp_bf[ja])
-                bx, by, bz = float(u_kp_bf[jb]), float(v_kp_bf[jb]), float(z_kp_bf[jb])
-                dx_s, dy_s = bx - ax, by - ay
-                denom = max(1.0, dx_s * dx_s + dy_s * dy_s)
-                t_seg = np.clip(((xf - ax) * dx_s + (yf - ay) * dy_s) / denom, 0.0, 1.0)
-                d2 = (xf - (ax + t_seg * dx_s)) ** 2 + (yf - (ay + t_seg * dy_s)) ** 2
-                z_seg = az + t_seg * (bz - az)
-                closer = d2 < best_d2
-                best_d2[closer] = d2[closer]
-                env_z[closer] = z_seg[closer]
-            clamped_depth_bf[ys_fg, xs_fg] = np.clip(
-                z_bf[ys_fg, xs_fg], env_z - 0.19, env_z + 0.17
-            )
-
-        eroded_fg_bf = erode_mask_np(mask_bf, kernel_size=7)
-        if eroded_fg_bf.sum() < 120:
-            eroded_fg_bf = mask_bf
-
-        pts_bf_cam = np.stack(
-            [
-                (xx_grid - cx) / fx * clamped_depth_bf,
-                -(yy_grid - cy) / fy * clamped_depth_bf,
-                -clamped_depth_bf,
-            ],
-            axis=-1,
-        )
-        pts_bf_world = pts_bf_cam @ R_bf.T + t_bf[None, None, :]
-        pts_bf_local = (pts_bf_world - root_bf[None, None, :]) @ R_inv_yaw.T
-
-        subj_pts, subj_cols = sample_point_cloud_from_mask(
-            pts_bf_local,
-            rgb_bf,
-            eroded_fg_bf,
-            origin_world=np.zeros(3),
-            max_points=1400,
-            seed=777,
-        )
-
-        ref_kps_bf_payload = [
-            [
-                round(float(local_kps_bf[j, 0]), 4),
-                round(float(local_kps_bf[j, 1]), 4),
-                round(float(local_kps_bf[j, 2]), 4),
-                round(float(kp_vis_bf[j]), 4),
-            ]
-            for j in range(17)
-        ]
-
-        # Build spike-free L3 Dense Reconstructed Mesh (culling grazing rim triangles in world space)
-        subj_mesh_res = build_grid_mesh_from_mask(
-            pts_bf_world,
-            rgb_bf,
-            eroded_fg_bf,
-            stride=3,
-            max_edge_dist=0.26,
-            cam_pos=t_bf,
-            min_grazing_cos=0.34,
-        )
-        subj_recon_mesh: Optional[Dict[str, Any]] = None
-        if subj_mesh_res is not None:
-            Vs_world, Fs, VCs = subj_mesh_res
-            Vs_local = (Vs_world - root_bf[None, :]) @ R_inv_yaw.T
-            Vs_local = laplacian_smooth_mesh(Vs_local, Fs, iterations=2, lam=0.34)
-            VCs_boost = np.clip(VCs * 1.26 + 0.03, 0.0, 1.0)
-            subj_recon_mesh = {
-                "vertices": [
-                    [round(float(v[0]), 4), round(float(v[1]), 4), round(float(v[2]), 4)]
-                    for v in Vs_local
-                ],
-                "faces": [[int(f[0]), int(f[1]), int(f[2])] for f in Fs],
-                "vertex_colors": [
-                    [round(float(c[0]), 4), round(float(c[1]), 4), round(float(c[2]), 4)]
-                    for c in VCs_boost
-                ],
-                "ref_keypoints_3d": ref_kps_bf_payload,
+            anat_radii: Dict[str, float] = {
+                "headRadius": round(head_r_m, 4),
+                "earScale": 1.15 if is_multi_shot else 1.35,
+                "chestRadiusX": round(chest_rx_m, 4),
+                "chestRadiusZ": round(chest_rx_m * 0.68, 4),
+                "waistRadiusX": round(waist_rx_m, 4),
+                "upperArmRadius": round(u_arm_m, 4),
+                "forearmRadius": round(f_arm_m, 4),
+                "thighRadius": round(thigh_m, 4),
+                "shinRadius": round(shin_m, 4),
             }
 
-        # Measure real 2D silhouette widths along bones to profile L2 & L4 anatomical proportions
-        z_torso_ref = float(np.median(z_kp_bf[[0, 5, 6]]))
-        m_per_px = z_torso_ref / max(1.0, fx)
+            all_local_kps = np.concatenate(all_local_kps_list, axis=0)
+            subj_w = float(np.clip(float(np.ptp(all_local_kps[:, 0])) + 0.22, 0.45, 2.4))
+            subj_h = float(np.clip(float(np.max(all_local_kps[:, 1])) + 0.18, 0.65, 2.3))
+            subj_d = float(np.clip(float(np.ptp(all_local_kps[:, 2])) + 0.24, 0.45, 2.4))
 
-        def measure_bone_halfwidth_m(ja: int, jb: int, fallback_m: float, lo_m: float, hi_m: float) -> float:
-            pa = np.array([u_kp_bf[ja], v_kp_bf[ja]], dtype=np.float64)
-            pb = np.array([u_kp_bf[jb], v_kp_bf[jb]], dtype=np.float64)
-            d_px = pb - pa
-            L_px = float(np.linalg.norm(d_px))
-            if L_px < 5.0 or not mask_bf.any():
-                return float(np.clip(fallback_m, lo_m, hi_m))
-            n_px = np.array([-d_px[1], d_px[0]], dtype=np.float64) / L_px
-            widths_px: List[float] = []
-            for s in (0.28, 0.42, 0.55, 0.70):
-                mid = (1.0 - s) * pa + s * pb
-                mi_x, mi_y = int(round(mid[0])), int(round(mid[1]))
-                if mi_x < 0 or mi_x >= act_w or mi_y < 0 or mi_y >= act_h or not mask_bf[mi_y, mi_x]:
-                    continue
-                d_pos = 0.0
-                for step in range(1, 75):
-                    sx = int(round(mid[0] + n_px[0] * step))
-                    sy = int(round(mid[1] + n_px[1] * step))
-                    if sx < 0 or sx >= act_w or sy < 0 or sy >= act_h or not mask_bf[sy, sx]:
-                        break
-                    d_pos = float(step)
-                d_neg = 0.0
-                for step in range(1, 75):
-                    sx = int(round(mid[0] - n_px[0] * step))
-                    sy = int(round(mid[1] - n_px[1] * step))
-                    if sx < 0 or sx >= act_w or sy < 0 or sy >= act_h or not mask_bf[sy, sx]:
-                        break
-                    d_neg = float(step)
-                # Use min/balanced ray so limbs resting near torso don't absorb full chest width
-                half_px = min(0.5 * (d_pos + d_neg), 1.45 * min(d_pos, d_neg) + 2.0)
-                widths_px.append(half_px)
-            if not widths_px:
-                return float(np.clip(fallback_m, lo_m, hi_m))
-            return float(np.clip(float(np.median(widths_px)) * m_per_px, lo_m, hi_m))
-
-        sh_span_3d = float(np.linalg.norm(local_kps_bf[5] - local_kps_bf[6]))
-        hip_span_3d = float(np.linalg.norm(local_kps_bf[11] - local_kps_bf[12]))
-        ear_span_3d = float(np.linalg.norm(local_kps_bf[3] - local_kps_bf[4]))
-
-        head_r_m = float(np.clip(max(0.112, ear_span_3d * 0.64), 0.108, 0.142))
-        chest_rx_m = float(np.clip(sh_span_3d * 0.56, 0.145, 0.225))
-        waist_rx_m = float(np.clip(max(hip_span_3d * 0.54, chest_rx_m * 0.68), 0.105, chest_rx_m * 0.82))
-        u_arm_m = 0.5 * (
-            measure_bone_halfwidth_m(5, 7, 0.044, 0.036, 0.056)
-            + measure_bone_halfwidth_m(6, 8, 0.044, 0.036, 0.056)
-        )
-        f_arm_m = 0.5 * (
-            measure_bone_halfwidth_m(7, 9, 0.035, 0.028, 0.046)
-            + measure_bone_halfwidth_m(8, 10, 0.035, 0.028, 0.046)
-        )
-        thigh_m = 0.5 * (
-            measure_bone_halfwidth_m(11, 13, 0.056, 0.046, 0.070)
-            + measure_bone_halfwidth_m(12, 14, 0.056, 0.046, 0.070)
-        )
-        shin_m = 0.5 * (
-            measure_bone_halfwidth_m(13, 15, 0.040, 0.032, 0.050)
-            + measure_bone_halfwidth_m(14, 16, 0.040, 0.032, 0.050)
-        )
-
-        anat_radii: Dict[str, float] = {
-            "headRadius": round(head_r_m, 4),
-            "earScale": 1.35,
-            "chestRadiusX": round(chest_rx_m, 4),
-            "chestRadiusZ": round(chest_rx_m * 0.68, 4),
-            "waistRadiusX": round(waist_rx_m, 4),
-            "upperArmRadius": round(u_arm_m, 4),
-            "forearmRadius": round(f_arm_m, 4),
-            "thighRadius": round(thigh_m, 4),
-            "shinRadius": round(shin_m, 4),
-        }
-
-        all_local_kps = np.concatenate(all_local_kps_list, axis=0)
-        subj_w = max(0.45, float(np.ptp(all_local_kps[:, 0])) + 0.22)
-        subj_h = max(0.65, float(np.max(all_local_kps[:, 1])) + 0.18)
-        subj_d = max(0.45, float(np.ptp(all_local_kps[:, 2])) + 0.24)
-
-        subj_rgb_med = (
-            np.clip(np.median(rgb_bf[eroded_fg_bf], axis=0) * 1.45 + 0.05, 0.18, 0.92)
-            if eroded_fg_bf.any()
-            else np.array([0.62, 0.66, 0.68])
-        )
-
-        # Build watertight 360° L4 Hybrid Skinned & Depth-Relief-Fused Mesh
-        subj_hybrid_mesh = build_closed_hybrid_humanoid_mesh(
-            local_kps=local_kps_bf,
-            kp_vis=kp_vis_bf,
-            root_bf=root_bf,
-            R_yaw_bf=R_yaw_bf,
-            R_cam_bf=R_bf,
-            t_cam_bf=t_bf,
-            clamped_depth_bf=clamped_depth_bf,
-            eroded_fg_bf=eroded_fg_bf,
-            rgb_bf=rgb_bf,
-            fx=fx,
-            fy=fy,
-            cx=cx,
-            cy=cy,
-            anat_radii=anat_radii,
-            fallback_skin_rgb=subj_rgb_med,
-        )
-
-        subj_uncertainties: List[Dict[str, Any]] = [
-            {
-                "id": "subject_001_dorsal_self_occ",
-                "time_range": [timestamps[0], timestamps[-1]],
-                "reason": "self_occlusion_backface",
-                "spatial_sigma_m": [0.06, 0.06, 0.16],
-                "description": "Single-camera frontal angle observes chest, face, and forearms; dorsal back/spine closed smoothly via 13-bone anatomical prior.",
-            }
-        ]
-        if low_lower_limb_frames:
-            subj_uncertainties.append(
-                {
-                    "id": "subject_001_crouched_lower_limbs",
-                    "time_range": [low_lower_limb_frames[0], low_lower_limb_frames[-1]],
-                    "reason": "partial_occlusion",
-                    "spatial_sigma_m": [0.11, 0.14, 0.16],
-                    "description": "Subject crouches low near bottom optical crop boundary; lower shins/ankles partially self-occluded behind planted forearms.",
-                }
+            subj_rgb_med = (
+                np.clip(np.median(rgb_bf[mask_bf], axis=0) * 1.45 + 0.05, 0.28, 0.92)
+                if mask_bf.any()
+                else np.array([0.62, 0.66, 0.68])
             )
 
-        subj_repr: Dict[str, Any] = {
-            "preferred_lod": "L4",
-            "procedural": {
-                "generator": "procedural_humanoid",
-                "parameters": {
-                    "height": round(subj_h, 3),
-                    "shoulderWidth": round(sh_span_3d + 0.08, 3),
-                    "torsoDepth": round(anat_radii["chestRadiusZ"] * 2.0, 3),
-                    "limbThickness": round(anat_radii["upperArmRadius"], 4),
-                    **anat_radii,
+            subj_hybrid_mesh = build_closed_hybrid_humanoid_mesh(
+                local_kps=local_kps_bf,
+                kp_vis=kp_vis_bf,
+                root_bf=root_bf,
+                R_yaw_bf=R_yaw_bf,
+                R_cam_bf=R_bf,
+                t_cam_bf=t_bf,
+                clamped_depth_bf=clamped_depth_bf,
+                eroded_fg_bf=mask_bf,
+                rgb_bf=rgb_bf,
+                fx=fx,
+                fy=fy,
+                cx=cx,
+                cy=cy,
+                anat_radii=anat_radii,
+                fallback_skin_rgb=subj_rgb_med,
+                texture_uri=subj_dual_uri,
+            )
+
+            subj_uncertainties: List[Dict[str, Any]] = [
+                {
+                    "id": f"{id_prefix}subject_001_dorsal_self_occ",
+                    "time_range": [shot_timestamps[0], shot_timestamps[-1]],
+                    "reason": "self_occlusion_backface",
+                    "spatial_sigma_m": [0.06, 0.06, 0.16],
+                    "description": "Single-camera frontal angle observes chest, face, and forearms; dorsal back/spine closed smoothly via silhouette-inflated 13-bone volume.",
+                }
+            ]
+            if low_lower_limb_frames:
+                subj_uncertainties.append(
+                    {
+                        "id": f"{id_prefix}subject_001_partial_lower_limbs",
+                        "time_range": [low_lower_limb_frames[0], low_lower_limb_frames[-1]],
+                        "reason": "partial_occlusion",
+                        "spatial_sigma_m": [0.11, 0.14, 0.16],
+                        "description": "Lower limbs partially exit bottom optical crop boundary or are self-occluded within this shot.",
+                    }
+                )
+
+            subj_repr: Dict[str, Any] = {
+                "preferred_lod": "L4",
+                "procedural": {
+                    "generator": "procedural_humanoid",
+                    "parameters": {
+                        "height": round(subj_h, 3),
+                        "shoulderWidth": round(sh_span_3d + 0.08, 3),
+                        "torsoDepth": round(anat_radii["chestRadiusZ"] * 2.0, 3),
+                        "limbThickness": round(anat_radii["upperArmRadius"], 4),
+                        "usePoseTracking": True,
+                        "poseTrackingMode": "full_body",
+                        "strideScale": 0.0 if len(low_lower_limb_frames) >= n_shot * 0.62 else 1.0,
+                        **anat_radii,
+                    },
                 },
-            },
-            "point_cloud": {
-                "point_count": max(8, len(subj_pts)),
-                "sampling_seed": 777,
-                "surface_noise_m": 0.01,
-                "inline_samples": subj_pts,
-                "inline_colors": subj_cols,
-            },
-            "hybrid_mesh": subj_hybrid_mesh,
-        }
-        if subj_recon_mesh is not None:
-            subj_repr["reconstructed_mesh"] = subj_recon_mesh
+                "point_cloud": {
+                    "point_count": max(8, len(subj_pts)),
+                    "sampling_seed": 777 + shot_idx * 13,
+                    "surface_noise_m": 0.01,
+                    "inline_samples": subj_pts,
+                    "inline_colors": subj_cols,
+                },
+                "hybrid_mesh": subj_hybrid_mesh,
+            }
+            if subj_recon_mesh is not None:
+                subj_repr["reconstructed_mesh"] = subj_recon_mesh
 
-        entities.append(
-            {
-                "id": "subject_001",
-                "name": "Tracked Foreground Subject (Crouching)",
+            subj_entity: Dict[str, Any] = {
+                "id": f"{id_prefix}subject_001",
+                "name": f"{name_prefix}Tracked Foreground Subject",
                 "layer": "objects",
                 "category": "humanoid",
                 "parent_id": None,
@@ -2016,7 +2546,7 @@ def ingest_video_to_srm(
                 },
                 "representations": subj_repr,
                 "evidence": {
-                    "overall_confidence": round(float(np.mean(subject_scores[subject_detected])), 4),
+                    "overall_confidence": round(float(np.mean(shot_scores[shot_detected])), 4),
                     "primary_basis": "hybrid",
                     "observed_coverage": 0.62,
                     "source_models": [
@@ -2024,16 +2554,199 @@ def ingest_video_to_srm(
                         "Depth Anything V2 Small (Bilateral + Bone-Envelope Clamped)",
                         "13-Bone Lofted Hybrid Anatomical Prior",
                     ],
-                    "observed_intervals": obs_interval_full,
+                    "observed_intervals": obs_interval_shot,
                     "uncertainty_regions": subj_uncertainties,
                     "notes": (
-                        f"Detected in {int(subject_detected.sum())}/{n_frames} frames (mean score "
-                        f"{float(subject_scores[subject_detected].mean()):.3f}). Closed 360° 13-bone hybrid "
-                        "mesh fuses front-facing Depth Anything V2 relief & camera-projected video texture "
-                        "with silhouette-profiled dorsal anatomy."
+                        f"Detected in {int(shot_detected.sum())}/{n_shot} frames in {shot_id} (mean score "
+                        f"{float(shot_scores[shot_detected].mean()):.3f}). Closed 360° 13-bone hybrid "
+                        "mesh fuses front-facing Depth Anything V2 relief & camera-projected video texture."
                     ),
                 },
                 "transform_track": subj_track,
+            }
+            if is_multi_shot:
+                subj_entity["shot_id"] = shot_id
+            entities.append(subj_entity)
+            shot_entity_ids.append(subj_entity["id"])
+
+        # Compile the second detected person as a separate posed avatar. The
+        # primary track above remains unchanged for single-person clips.
+        min_second_detections = max(4, int(n_shot * 0.18))
+        if int(shot_secondary_detected.sum()) >= min_second_detections:
+            second_world_kps = np.zeros((n_shot, 17, 3), dtype=np.float64)
+            second_vis = shot_secondary_kps_2d[:, :, 2].copy()
+            for i in range(n_shot):
+                if not shot_secondary_detected[i]:
+                    continue
+                Rk, tk, _ = shot_cam_poses[i]
+                kps2d = shot_secondary_kps_2d[i]
+                anchors = []
+                for j in (0, 5, 6):
+                    uj = int(np.clip(kps2d[j, 0], 0, act_w - 1))
+                    vj = int(np.clip(kps2d[j, 1], 0, act_h - 1))
+                    anchors.append(float(shot_depths[i, vj, uj]))
+                torso_z = float(np.median(anchors))
+                for j in range(17):
+                    uj = float(np.clip(kps2d[j, 0], 0, act_w - 1))
+                    vj = float(np.clip(kps2d[j, 1], 0, act_h - 1))
+                    ui, vi = int(round(uj)), int(round(vj))
+                    patch = shot_depths[
+                        i,
+                        max(0, vi - 3) : min(act_h, vi + 4),
+                        max(0, ui - 3) : min(act_w, ui + 4),
+                    ]
+                    zj = float(np.percentile(patch, 25.0))
+                    if j in (0, 1, 2, 9, 10):
+                        zj = float(np.clip(zj, torso_z - 0.32, torso_z + 0.20))
+                    elif j in (11, 12, 13, 14, 15, 16):
+                        zj = float(np.clip(zj, torso_z - 0.10, torso_z + 0.42))
+                    else:
+                        zj = float(np.clip(zj, torso_z - 0.25, torso_z + 0.30))
+                    p_cam = np.array(
+                        [(uj - cx) / fx * zj, -(vj - cy) / fy * zj, -zj],
+                        dtype=np.float64,
+                    )
+                    second_world_kps[i, j] = Rk @ p_cam + tk
+
+            second_indices = np.flatnonzero(shot_secondary_detected)
+            first_second = int(second_indices[0])
+            for i in range(first_second):
+                second_world_kps[i] = second_world_kps[first_second]
+                second_vis[i] *= 0.4
+            for i in range(first_second + 1, n_shot):
+                if not shot_secondary_detected[i]:
+                    second_world_kps[i] = second_world_kps[i - 1]
+                    second_vis[i] *= 0.6
+
+            second_world_kps = confidence_weighted_smooth_pose(second_world_kps, second_vis, sigma=1.8)
+            second_vis = gaussian_filter1d_np(second_vis, sigma=1.0, axis=0)
+            second_roots = np.zeros((n_shot, 3), dtype=np.float64)
+            second_yaws = np.zeros(n_shot, dtype=np.float64)
+            for i, kw in enumerate(second_world_kps):
+                mid_sh = 0.5 * (kw[5] + kw[6])
+                mid_hip = 0.5 * (kw[11] + kw[12])
+                shoulder_conf = float(np.mean(second_vis[i, 5:7]))
+                hip_conf = float(np.mean(second_vis[i, 11:13]))
+                hip_mix = 0.35 * float(np.clip((hip_conf - 0.12) / 0.55, 0.0, 1.0))
+                second_roots[i] = (1.0 - hip_mix) * mid_sh + hip_mix * mid_hip
+
+                shoulder_axis = kw[5] - kw[6]
+                hip_axis = kw[11] - kw[12]
+                body_axis = shoulder_axis * max(0.2, shoulder_conf) + hip_axis * max(0.0, hip_conf) * 0.35
+                torso_up = mid_sh - mid_hip if hip_conf >= 0.32 else np.array([0.0, 1.0, 0.0])
+                forward = np.cross(body_axis, torso_up)
+                if np.linalg.norm(forward[[0, 2]]) > 0.02:
+                    nose_dir = kw[0] - mid_sh
+                    second_yaws[i] = resolve_body_yaw(
+                        forward, nose_dir, float(second_yaws[i - 1]) if i > 0 else None
+                    )
+                elif i:
+                    second_yaws[i] = second_yaws[i - 1]
+            second_roots = gaussian_filter1d_np(second_roots, sigma=1.2, axis=0)
+            second_yaws = gaussian_filter1d_np(np.unwrap(second_yaws), sigma=1.5, axis=0)
+
+            sep_from_primary = (
+                float(np.median(np.linalg.norm(second_roots - roots_world, axis=1)))
+                if shot_detected.any()
+                else 99.0
+            )
+            if sep_from_primary >= 0.58:
+                second_track = []
+                second_local_frames = []
+                for i, t in enumerate(shot_timestamps):
+                    yaw = float(second_yaws[i])
+                    ci, si = math.cos(-yaw), math.sin(-yaw)
+                    inv_yaw = np.array([[ci, 0.0, si], [0.0, 1.0, 0.0], [-si, 0.0, ci]])
+                    root = second_roots[i]
+                    local = (second_world_kps[i] - root[None, :]) @ inv_yaw.T
+                    second_local_frames.append(local)
+                    q = [0.0, math.sin(yaw * 0.5), 0.0, math.cos(yaw * 0.5)]
+                    second_track.append(
+                        {
+                            "time": t,
+                            "position": [round(float(v), 4) for v in root],
+                            "quaternion": [round(float(v), 6) for v in q],
+                            "epistemic_state": "observed" if shot_secondary_detected[i] and t in keyframe_set else "interpolated",
+                            "confidence": round(float(shot_secondary_scores[i] if shot_secondary_detected[i] else 0.45), 4),
+                            "position_sigma_m": [0.07, 0.10, 0.12],
+                            "keypoints_3d": [
+                                [round(float(local[j, 0]), 4), round(float(local[j, 1]), 4), round(float(local[j, 2]), 4), round(float(second_vis[i, j]), 4)]
+                                for j in range(17)
+                            ],
+                        }
+                    )
+
+                all_second_local = np.concatenate(second_local_frames, axis=0)
+                second_height = float(np.clip(np.percentile(all_second_local[:, 1], 99) + 0.12, 0.65, 2.3))
+                second_width = float(np.clip(np.ptp(all_second_local[:, 0]) + 0.18, 0.45, 1.8))
+                second_depth = float(np.clip(np.ptp(all_second_local[:, 2]) + 0.18, 0.35, 1.8))
+                color_samples = []
+                for i in second_indices:
+                    x1, y1, x2, y2 = shot_secondary_boxes[i].astype(int)
+                    patch = shot_crops[i, max(0, y1):min(act_h, y2), max(0, x1):min(act_w, x2)]
+                    if patch.size:
+                        color_samples.append(patch.reshape(-1, 3))
+                second_rgb = (
+                    np.clip(
+                        np.median(np.concatenate(color_samples, axis=0), axis=0) / 255.0 * 1.45 + 0.05,
+                        0.28,
+                        0.92,
+                    )
+                    if color_samples
+                    else np.array([0.52, 0.55, 0.55])
+                )
+                second_id = f"{id_prefix}subject_002"
+                second_entity = {
+                    "id": second_id,
+                    "name": f"{name_prefix}Second Tracked Character",
+                    "layer": "objects",
+                    "category": "humanoid",
+                    "parent_id": None,
+                    "is_static": False,
+                    "bounds": {"width": second_width, "height": second_height, "depth": second_depth},
+                    "material": {"base_color": rgb_to_hex(second_rgb), "roughness": 0.72, "metalness": 0.0},
+                    "representations": {
+                        "preferred_lod": "L3",
+                        "procedural": {
+                            "generator": "procedural_humanoid",
+                            "parameters": {
+                                "height": second_height,
+                                "shoulderWidth": float(np.clip(second_width * 0.62, 0.28, 0.82)),
+                                "torsoDepth": float(np.clip(second_depth * 0.24, 0.16, 0.42)),
+                                "limbThickness": 0.052,
+                                "headRadius": 0.125,
+                                "usePoseTracking": True,
+                                "poseTrackingMode": "full_body",
+                                "strideScale": 0.0,
+                            },
+                        },
+                        "point_cloud": {"point_count": 8, "sampling_seed": 901 + shot_idx, "surface_noise_m": 0.01},
+                    },
+                    "evidence": {
+                        "overall_confidence": round(float(np.mean(shot_secondary_scores[shot_secondary_detected])), 4),
+                        "primary_basis": "observed",
+                        "observed_coverage": float(shot_secondary_detected.mean()),
+                        "source_models": ["Keypoint R-CNN ResNet50-FPN (17-joint COCO)", "Depth Anything V2 Small"],
+                        "observed_intervals": obs_interval_shot,
+                        "uncertainty_regions": [],
+                        "notes": f"Second distinct person tracked in {int(shot_secondary_detected.sum())}/{n_shot} frames in {shot_id}.",
+                    },
+                    "transform_track": second_track,
+                }
+                if is_multi_shot:
+                    second_entity["shot_id"] = shot_id
+                entities.append(second_entity)
+                shot_entity_ids.append(second_id)
+
+        shots_meta.append(
+            {
+                "id": shot_id,
+                "index": shot_idx,
+                "start_time": round(shot_timestamps[0], 4),
+                "end_time": round(shot_timestamps[-1], 4),
+                "ref_time": shot_ref_time,
+                "bg_plate_uri": shot_bg_plate_uri,
+                "entity_ids": shot_entity_ids,
             }
         )
 
@@ -2046,23 +2759,12 @@ def ingest_video_to_srm(
     encode_rgb_frames_to_mp4(depth_rgb_frames, public_media_dir / depth_filename, sample_fps)
     depth_uri = f"/media/{depth_filename}"
 
-    # Build per-frame pixel-accurate SAM 2 style instance mask + contour frames
-    # Static background labels projected per frame + dynamic foreground subject mask on top
-    static_label_map = np.zeros((act_h, act_w), dtype=np.int32)
-    static_label_map[ground_mask] = 1
-    static_label_map[mid_mask] = 3
-    if len(far_ys) > 120:
-        for c_rank, cluster_id in enumerate(order):
-            sel = labels == cluster_id
-            static_label_map[far_ys[sel], far_xs[sel]] = 4 + c_rank
-    static_label_map[near_struct_mask] = 2
-
     palette = np.array(
         [
             [20, 26, 38],     # 0: unassigned dark
-            [16, 185, 129],   # 1: terrain_ground_001 (emerald)
-            [168, 85, 247],   # 2: cliff_wall_001 (violet)
-            [245, 158, 11],   # 3: boulder_midground_001 (amber)
+            [16, 185, 129],   # 1: terrain_ground (emerald)
+            [168, 85, 247],   # 2: cliff_wall (violet)
+            [245, 158, 11],   # 3: boulder_midground (amber)
             [59, 130, 246],   # 4: woodland_cluster_001 (blue)
             [236, 72, 153],   # 5: woodland_cluster_002 (rose)
             [34, 211, 238],   # 6: subject_001 (electric cyan)
@@ -2072,24 +2774,21 @@ def ingest_video_to_srm(
 
     mask_rgb_frames = np.zeros_like(crops, dtype=np.uint8)
     for i in range(n_frames):
-        lbl = static_label_map.copy()
+        lbl = static_label_maps_per_frame[i].copy()
         if fg_masks[i].any():
             lbl[fg_masks[i]] = 6
 
-        # Base darkened grayscale cinema texture so underlying forms remain legible
         gray = crops[i].mean(axis=2, keepdims=True) * 0.52
         base_tex = np.repeat(gray, 3, axis=2)
         color_layer = palette[lbl]
         alpha = np.where(lbl[..., None] == 6, 0.62, np.where(lbl[..., None] > 0, 0.46, 0.15))
         blended = base_tex * (1.0 - alpha) + color_layer * alpha
 
-        # Crisp 2px instance boundary contours
         edge = np.zeros((act_h, act_w), dtype=bool)
         edge[1:, :] |= lbl[1:, :] != lbl[:-1, :]
         edge[:-1, :] |= lbl[:-1, :] != lbl[1:, :]
         edge[:, 1:] |= lbl[:, 1:] != lbl[:, :-1]
         edge[:, :-1] |= lbl[:, :-1] != lbl[:, 1:]
-        # Emphasize dynamic subject contour in bright white-cyan, static boundaries in bright tint
         subj_edge = edge & (lbl == 6)
         other_edge = edge & (~subj_edge)
         blended[other_edge] = np.minimum(255.0, color_layer[other_edge] * 1.45 + 55.0)
@@ -2107,8 +2806,8 @@ def ingest_video_to_srm(
         "title": f"Compiled Clip: {scene_id}",
         "description": (
             f"Automatically compiled from {video_path.name} ({act_w}x{act_h} active cinema frame, "
-            f"{duration:.2f}s @ {native_fps:.2f}fps) via Depth Anything V2 + Keypoint R-CNN + "
-            "Kabsch-RANSAC visual odometry + 13-Bone Hybrid Skinned Reconstruction."
+            f"{duration:.2f}s @ {native_fps:.2f}fps, {len(shots_meta)} shot{'s' if is_multi_shot else ''}) "
+            "via Depth Anything V2 + Keypoint R-CNN + Per-Shot Kabsch-RANSAC VO + 13-Bone Hybrid Skinned Reconstruction."
         ),
         "compiled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "coordinate_system": {
@@ -2123,14 +2822,15 @@ def ingest_video_to_srm(
             "uri": media_uri,
             "depth_uri": depth_uri,
             "masks_uri": masks_uri,
-            "bg_plate_uri": bg_plate_uri,
-            "ref_time": round(timestamps[ref_idx], 4),
+            "bg_plate_uri": first_bg_plate_uri,
+            "ref_time": first_ref_time,
             "duration": round(timestamps[-1], 4),
             "fps": round(native_fps, 4),
             "resolution": [act_w, act_h],
             "keyframes": keyframes,
             "scene_cuts": scene_cuts,
         },
+        "shots": shots_meta,
         "camera": {
             "id": "camera_optical_01",
             "intrinsics": {
@@ -2144,12 +2844,13 @@ def ingest_video_to_srm(
             "trajectory": camera_trajectory,
         },
         "compiler_provenance": {
-            "pipeline_version": "v2w-video-ingestor/0.2.0",
+            "pipeline_version": "v2w-video-ingestor/0.3.0",
             "models": [
                 {"role": "video_decode_and_crop", "name": "FFmpeg", "version": "avc1+letterbox_strip"},
+                {"role": "shot_segmentation", "name": "Histogram+L1 Cut Detector", "version": f"{len(shots_meta)}_shots"},
                 {"role": "monocular_depth", "name": "Depth Anything V2", "version": "Small-hf (MPS+Bilateral)"},
                 {"role": "pose_and_instance", "name": "Keypoint R-CNN", "version": "resnet50_fpn_coco"},
-                {"role": "camera_odometry", "name": "Kabsch-RANSAC VO", "version": "static_patch_3d"},
+                {"role": "camera_odometry", "name": "Per-Shot Kabsch-RANSAC VO", "version": "static_patch_3d"},
                 {"role": "spatial_clustering", "name": "Depth-Guided K-Means", "version": "world_xyz"},
                 {"role": "hybrid_skinning", "name": "13-Bone Lofted Relief Fusion", "version": "L4-watertight"},
             ],
@@ -2160,14 +2861,22 @@ def ingest_video_to_srm(
     out_srm.parent.mkdir(parents=True, exist_ok=True)
     out_srm.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     elapsed = time.time() - t_start
-    print(f"[Compiler Done] Wrote {out_srm} ({len(entities)} persistent entities) in {elapsed:.2f}s")
+    print(
+        f"[Compiler Done] Wrote {out_srm} ({len(shots_meta)} shot{'s' if is_multi_shot else ''}, "
+        f"{len(entities)} entities) in {elapsed:.2f}s"
+    )
+    for sh in shots_meta:
+        print(
+            f"  [Shot {sh['index'] + 1}] {sh['id']}: {sh['start_time']:.2f}s–{sh['end_time']:.2f}s "
+            f"(ref={sh['ref_time']:.2f}s, plate={sh['bg_plate_uri']}, entities={len(sh['entity_ids'])})"
+        )
     for e in entities:
         rm = e["representations"].get("reconstructed_mesh")
         hm = e["representations"].get("hybrid_mesh")
         tri_info = f", L3_tris={len(rm['faces'])}" if rm else ""
         hm_info = f", L4_tris={len(hm['faces'])}" if hm else ""
         print(
-            f"  • {e['id']} ({e['category']} / {e['representations']['procedural']['generator']}): "
+            f"    • {e['id']} ({e['category']}): "
             f"bounds={e['bounds']}, pts={e['representations']['point_cloud']['point_count']}{tri_info}{hm_info}, "
             f"conf={e['evidence']['overall_confidence']}"
         )

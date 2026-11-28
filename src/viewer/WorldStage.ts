@@ -21,6 +21,7 @@ import type {
   LodLevel,
   ReconstructedEntity,
   SceneReconstructionManifest,
+  ShotSegment,
 } from '../schema/srm';
 import {
   type EvaluatedCameraState,
@@ -96,12 +97,15 @@ export class WorldStage {
   private currentCameraState: EvaluatedCameraState | null = null;
 
   private readonly textureLoader = new THREE.TextureLoader();
+  private readonly sceneBackdrop = new THREE.Color(0x0b101b);
   private liveVideoTexture: THREE.VideoTexture | null = null;
   private bgPlateTexture: THREE.Texture | null = null;
   private bgPlateLoaded = false;
   private readonly refCamera = new THREE.PerspectiveCamera(50, 16 / 9, 0.15, 75);
   private readonly refViewProj = new THREE.Matrix4();
   private readonly liveViewProj = new THREE.Matrix4();
+
+  private activeShot: ShotSegment | null = null;
 
   private globalLod: LodLevel = 'L2';
   private shadingMode: ShadingMode = 'material';
@@ -237,11 +241,15 @@ export class WorldStage {
     vTex.magFilter = THREE.LinearFilter;
     vTex.generateMipmaps = false;
     this.liveVideoTexture = vTex;
+    if (this.cameraViewMode === 'source_pov') {
+      this.scene.background = vTex;
+    }
   }
 
   private applyThemeBackdrop(isDark: boolean): void {
     const bgHex = isDark ? 0x0b101b : 0xeaf0f7;
-    this.scene.background = new THREE.Color(bgHex);
+    this.sceneBackdrop.setHex(bgHex);
+    this.scene.background = this.sceneBackdrop;
     this.scene.fog = new THREE.FogExp2(bgHex, 0.016);
 
     this.gizmoGroup.remove(this.gridHelper);
@@ -623,6 +631,11 @@ export class WorldStage {
     this.cameraViewMode = mode;
     this.controls.enabled = mode === 'free_orbit';
     this.cameraRigGizmo.visible = this.showCameraFrustum && mode === 'free_orbit';
+    this.environmentGroup.visible = mode === 'free_orbit';
+    this.scene.background =
+      mode === 'source_pov' && this.liveVideoTexture
+        ? this.liveVideoTexture
+        : this.sceneBackdrop;
   }
 
   public setShowTrajectories(show: boolean): void {
@@ -690,6 +703,7 @@ export class WorldStage {
     let totalVertices = 0;
     let totalTriangles = 0;
     for (const rt of this.runtimes.values()) {
+      if (!rt.anchor.visible) continue;
       totalVertices += rt.vertexCount;
       totalTriangles += rt.triangleCount;
     }
@@ -703,6 +717,39 @@ export class WorldStage {
 
   public evaluateAtCurrentTime(): void {
     if (!this.manifest) return;
+
+    // Each cut is reconstructed in its own camera-relative coordinate frame. Only
+    // show entities belonging to the shot active at this timestamp.
+    const shots = this.manifest.shots ?? [];
+    const nextShot =
+      shots.find(
+        (shot) =>
+          this.currentTime >= shot.start_time && this.currentTime <= shot.end_time,
+      ) ??
+      (shots.length
+        ? shots.reduce((nearest, shot) => {
+            const distance = Math.min(
+              Math.abs(this.currentTime - shot.start_time),
+              Math.abs(this.currentTime - shot.end_time),
+            );
+            const nearestDistance = Math.min(
+              Math.abs(this.currentTime - nearest.start_time),
+              Math.abs(this.currentTime - nearest.end_time),
+            );
+            return distance < nearestDistance ? shot : nearest;
+          })
+        : null);
+    const shotChanged = nextShot?.id !== this.activeShot?.id;
+    this.activeShot = nextShot;
+    const shotEntityIds = nextShot ? new Set(nextShot.entity_ids) : null;
+    if (shotChanged && shotEntityIds && this.selectedEntityId && !shotEntityIds.has(this.selectedEntityId)) {
+      const target =
+        nextShot?.entity_ids.find((id) => id.includes('subject')) ??
+        nextShot?.entity_ids[0] ??
+        null;
+      this.selectedEntityId = target;
+      this.onSelectEntity?.(target);
+    }
 
     // 1. Evaluate source camera pose & live projective ViewProj matrix
     const camState = evaluateCameraAtTime(
@@ -726,6 +773,10 @@ export class WorldStage {
     // 2. Evaluate all reconstructed entities
     this.evaluatedStates.clear();
     for (const [id, rt] of this.runtimes.entries()) {
+      const inActiveShot = !shotEntityIds || shotEntityIds.has(id);
+      rt.anchor.visible = inActiveShot;
+      rt.uncertaintyEnvelope.visible = inActiveShot && this.showUncertainty && !rt.entity.is_static;
+      rt.lastKnownGhost.visible = false;
       const state = evaluateEntityAtTime(rt.entity, this.currentTime);
       this.evaluatedStates.set(id, state);
 
@@ -739,7 +790,9 @@ export class WorldStage {
         state.epistemicState === 'occluded_inferred' ||
         state.epistemicState === 'unobserved';
 
-      if (isSpeculative && this.occlusionPolicy === 'strict_observed_only') {
+      if (!inActiveShot) {
+        rt.visualRoot.visible = false;
+      } else if (isSpeculative && this.occlusionPolicy === 'strict_observed_only') {
         rt.visualRoot.visible = false;
         if (state.lastObservedPosition) {
           rt.lastKnownGhost.visible = true;
@@ -761,12 +814,42 @@ export class WorldStage {
         state.positionSigma,
         rt.entity.bounds.height,
         state.epistemicState,
-        this.showUncertainty && !rt.entity.is_static,
+        inActiveShot && this.showUncertainty && !rt.entity.is_static,
       );
     }
 
-    this.syncProjectiveUniforms();
+    // Each shot is reconstructed in a fresh world frame. Carrying the orbit
+    // target from the previous shot leaves the new characters off-screen.
+    if (shotChanged && nextShot) {
+      const shotSubjects = nextShot.entity_ids
+        .map((id) => this.runtimes.get(id))
+        .filter((rt): rt is EntityRuntime => Boolean(rt && !rt.entity.is_static));
+      if (shotSubjects.length > 0) {
+        const center = new THREE.Vector3();
+        let avgHeight = 0;
+        for (const rt of shotSubjects) {
+          const state = this.evaluatedStates.get(rt.entity.id);
+          if (!state) continue;
+          center.add(state.position);
+          avgHeight += rt.entity.bounds.height;
+        }
+        center.divideScalar(shotSubjects.length);
+        avgHeight /= shotSubjects.length;
+        center.y += avgHeight * 0.48;
+
+        const orbitOffset = this.orbitCamera.position.clone().sub(this.controls.target);
+        const distance = Math.max(2.8, avgHeight * 2.1);
+        if (orbitOffset.length() > 1e-3) orbitOffset.setLength(distance);
+        else orbitOffset.set(-2.6, 1.9, 1.1).setLength(distance);
+        this.controls.target.copy(center);
+        this.orbitCamera.position.copy(center).add(orbitOffset);
+        this.orbitCamera.lookAt(center);
+        this.controls.update();
+      }
+    }
+
     this.updateSelectionHighlight();
+    this.syncProjectiveUniforms();
     this.onTimeTick?.(this.currentTime, this.evaluatedStates, this.getStageStats());
   }
 
@@ -811,7 +894,7 @@ export class WorldStage {
             uniforms.uProjTex.value = this.liveVideoTexture;
             uniforms.uProjViewProj.value.copy(this.liveViewProj);
             uniforms.uProjCamPos.value.copy(this.sourceCamera.position);
-            uniforms.uProjStrength.value = 0.92;
+            uniforms.uProjStrength.value = mat.userData.baseMap ? 0.0 : 0.92;
           } else {
             uniforms.uProjStrength.value = 0.0;
           }
@@ -820,7 +903,7 @@ export class WorldStage {
             uniforms.uProjTex.value = this.bgPlateTexture;
             uniforms.uProjViewProj.value.copy(this.refViewProj);
             uniforms.uProjCamPos.value.copy(this.refCamera.position);
-            uniforms.uProjStrength.value = 0.88;
+            uniforms.uProjStrength.value = mat.userData.baseMap ? 0.35 : 0.88;
           } else {
             uniforms.uProjStrength.value = 0.0;
           }
@@ -843,8 +926,21 @@ export class WorldStage {
         const mat = obj.material;
         const baseHex = (mat.userData.baseColorHex as number | undefined) ?? 0x94a3b8;
         const baseOpacity = (mat.userData.baseOpacity as number | undefined) ?? 1.0;
+        const baseMap = (mat.userData.baseMap as THREE.Texture | null | undefined) ?? null;
+        const baseEmissive = (mat.userData.baseEmissiveIntensity as number | undefined) ?? 0;
+
+        const wantMap = Boolean(baseMap) && mode === 'material' && !isSpeculative;
+        const nextMap = wantMap ? baseMap : null;
+        if (mat.map !== nextMap || mat.emissiveMap !== nextMap) {
+          mat.map = nextMap;
+          mat.emissiveMap = nextMap;
+          mat.needsUpdate = true;
+        }
+        mat.emissive.setHex(wantMap ? 0xffffff : 0x000000);
+        mat.emissiveIntensity = wantMap ? baseEmissive : 0;
+
         const hasVC = Boolean(mat.userData.hasVertexColors);
-        const wantVC = hasVC && (mode === 'material' || mode === 'wireframe');
+        const wantVC = hasVC && !wantMap && (mode === 'material' || mode === 'wireframe');
         if (mat.vertexColors !== wantVC) {
           mat.vertexColors = wantVC;
           mat.needsUpdate = true;
@@ -866,7 +962,7 @@ export class WorldStage {
           mat.transparent = isSpeculative || baseOpacity < 1;
           mat.opacity = isSpeculative ? 0.55 : baseOpacity;
         } else {
-          mat.color.setHex(baseHex);
+          mat.color.setHex(wantMap ? 0xffffff : baseHex);
           mat.wireframe = isSpeculative;
           mat.transparent = isSpeculative || baseOpacity < 1;
           mat.opacity = isSpeculative ? 0.48 : baseOpacity;
@@ -983,7 +1079,38 @@ export class WorldStage {
     // 2. Render primary 3D viewport
     const activeCam =
       this.cameraViewMode === 'source_pov' ? this.sourceCamera : this.orbitCamera;
-    this.renderer.render(this.scene, activeCam);
+    if (this.cameraViewMode === 'source_pov') {
+      const size = this.renderer.getSize(new THREE.Vector2());
+      const targetAspect = this.sourceCamera.aspect;
+      let x = 0;
+      let y = 0;
+      let width = size.x;
+      let height = size.y;
+      if (size.x / size.y > targetAspect) {
+        width = size.y * targetAspect;
+        x = (size.x - width) * 0.5;
+      } else {
+        height = size.x / targetAspect;
+        y = (size.y - height) * 0.5;
+      }
+
+      // Keep the calibrated camera image undistorted when the 3D viewport has
+      // a different shape from the source video; leave letterbox bars around it.
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, size.x, size.y);
+      this.renderer.clear(true, true, true);
+      this.renderer.setScissor(x, y, width, height);
+      this.renderer.setViewport(x, y, width, height);
+      this.renderer.setScissorTest(true);
+      this.renderer.render(this.scene, activeCam);
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, size.x, size.y);
+    } else {
+      const size = this.renderer.getSize(new THREE.Vector2());
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, size.x, size.y);
+      this.renderer.render(this.scene, activeCam);
+    }
   }
 
   private bindInteractionEvents(): void {

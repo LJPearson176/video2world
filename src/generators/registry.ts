@@ -116,11 +116,24 @@ export function buildEntityRepresentation(
     // Prefer real Depth-Anything-V2 triangulated surface mesh when available
     const recon = buildReconstructedMeshFromData(
       entity,
-      createKeypointSkinnedMeshRig,
+      // A single-view depth shell is not a watertight body and should not be
+      // bent by a full-body skeleton; track its root and reproject the live frame.
+      undefined,
+      applyProjectiveCameraShader,
     );
     if (recon) {
       const stats = countGeometryStats(recon.root);
       return { root: recon.root, rig: recon.rig, ...stats };
+    }
+    // For tracked people, do not invent a complete avatar when the clip did not
+    // produce a measured surface. Keep only observed samples, if any.
+    if (entity.category === 'humanoid') {
+      const samples = entity.representations.point_cloud.inline_samples;
+      const root = samples?.length
+        ? buildObservedPointCloudFromGroup(entity)
+        : new THREE.Group();
+      const stats = countGeometryStats(root);
+      return { root, ...stats };
     }
   }
 

@@ -6,4 +6,6 @@ __pycache__/
 
 # Copyrighted source footage and anything derived from it (generated locally via `npm run ingest`)
 public/media/
-public/scenes/lotr_they_stole_it.srm.json
+public/scenes/*.srm.json
+!public/scenes/atrium_walkthrough.srm.json
+artifacts/

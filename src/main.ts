@@ -125,6 +125,8 @@ const keyframeTicks = document.getElementById('keyframe-ticks') as HTMLElement;
 
 const hudSceneTitle = document.getElementById('hud-scene-title') as HTMLElement;
 const hudGeomStats = document.getElementById('hud-geom-stats') as HTMLElement;
+const hudShotPill = document.getElementById('hud-shot-pill') as HTMLElement;
+const hudShot = document.getElementById('hud-shot') as HTMLElement;
 
 const entityInspectorEl = document.getElementById('entity-inspector-content') as HTMLElement;
 const sceneGraphEl = document.getElementById('scene-graph-content') as HTMLElement;
@@ -180,6 +182,11 @@ function updateLiveTelemetry(
   timelineReadout.textContent = `${time.toFixed(2)}s / ${dur.toFixed(2)}s`;
 
   hudGeomStats.textContent = `${stats.totalTriangles.toLocaleString()} tris · ${stats.totalVertices.toLocaleString()} verts`;
+  const shot = manifest.shots?.find(
+    (candidate) => time >= candidate.start_time && time <= candidate.end_time,
+  );
+  hudShotPill.hidden = !shot;
+  hudShot.textContent = shot ? `${shot.index + 1} / ${manifest.shots?.length ?? 0}` : '—';
 
   const selectedId = stage.getSelectedEntityId();
   const selState = selectedId ? states.get(selectedId) : undefined;
@@ -235,6 +242,13 @@ function renderKeyframeTicks(manifest: SceneReconstructionManifest): void {
     const tick = document.createElement('span');
     tick.className = 'kf-tick';
     tick.style.insetInlineStart = `${(kf / dur) * 100}%`;
+    keyframeTicks.appendChild(tick);
+  }
+  for (const cut of manifest.source_media.scene_cuts ?? []) {
+    const tick = document.createElement('span');
+    tick.className = 'cut-tick';
+    tick.title = `Shot cut @ ${cut.toFixed(2)}s`;
+    tick.style.insetInlineStart = `${(cut / dur) * 100}%`;
     keyframeTicks.appendChild(tick);
   }
 }
@@ -635,6 +649,10 @@ function renderManifestIrPreview(selectedEntityId: string | null): void {
           ? {
               vertices: `[${selected.representations.reconstructed_mesh.vertices.length} vertices]`,
               faces: `[${selected.representations.reconstructed_mesh.faces.length} triangles]`,
+              uvs: selected.representations.reconstructed_mesh.uvs
+                ? `[${selected.representations.reconstructed_mesh.uvs.length} UV coords]`
+                : undefined,
+              texture_uri: selected.representations.reconstructed_mesh.texture_uri,
               skinned_to_keypoints: Boolean(
                 selected.representations.reconstructed_mesh.ref_keypoints_3d,
               ),
@@ -644,6 +662,10 @@ function renderManifestIrPreview(selectedEntityId: string | null): void {
           ? {
               vertices: `[${selected.representations.hybrid_mesh.vertices.length} vertices]`,
               faces: `[${selected.representations.hybrid_mesh.faces.length} triangles]`,
+              uvs: selected.representations.hybrid_mesh.uvs
+                ? `[${selected.representations.hybrid_mesh.uvs.length} UV coords]`
+                : undefined,
+              texture_uri: selected.representations.hybrid_mesh.texture_uri,
               skinning: selected.representations.hybrid_mesh.skin_indices
                 ? '13-bone LBS'
                 : 'static',
@@ -870,9 +892,18 @@ function applyLoadedManifest(manifest: SceneReconstructionManifest): void {
   timelineSlider.max = String(manifest.source_media.duration);
   syncRangeSlider(timelineSlider);
 
-  // Automatically default to L4 Hybrid Skinned & Textured when hybrid_mesh is compiled
+  const hasSourceVideo = Boolean(manifest.source_media.uri);
+  const hasObservedHumanoidSurface = manifest.entities.some(
+    (entity) =>
+      entity.category === 'humanoid' &&
+      Boolean(entity.representations.reconstructed_mesh),
+  );
   const hasHybrid = manifest.entities.some((e) => Boolean(e.representations.hybrid_mesh));
-  const preferredDefaultLod: LodLevel = hasHybrid ? 'L4' : 'L2';
+  const preferredDefaultLod: LodLevel = hasHybrid
+    ? 'L4'
+    : hasObservedHumanoidSurface
+      ? 'L3'
+      : 'L2';
   lodSelect.value = preferredDefaultLod;
   stage.setGlobalLodQuiet(preferredDefaultLod);
 
@@ -880,6 +911,17 @@ function applyLoadedManifest(manifest: SceneReconstructionManifest): void {
   renderSceneGraph(manifest);
   renderEpistemicAudit(manifest);
   stage.loadManifest(manifest);
+  stage.setCameraViewMode(hasSourceVideo ? 'source_pov' : 'free_orbit');
+  btnCamMode.setAttribute('aria-pressed', String(hasSourceVideo));
+  stage.setShowTrajectories(!hasSourceVideo);
+  btnTrajectories.setAttribute('aria-pressed', String(!hasSourceVideo));
+  stage.setShowUncertainty(!hasSourceVideo);
+  btnUncertainty.setAttribute('aria-pressed', String(!hasSourceVideo));
+  const defaultOcclusionPolicy: OcclusionPolicy = hasSourceVideo
+    ? 'strict_observed_only'
+    : 'hypothesis_with_uncertainty';
+  occlusionSelect.value = defaultOcclusionPolicy;
+  stage.setOcclusionPolicy(defaultOcclusionPolicy);
   btnVideoAudio.hidden = !referenceFeed.hasVideo();
   referenceFeed.setMuted(true);
   btnVideoAudio.setAttribute('aria-pressed', 'false');
@@ -888,20 +930,30 @@ function applyLoadedManifest(manifest: SceneReconstructionManifest): void {
   renderEpistemicRibbon(stage.getSelectedEntityId());
 }
 
-// Initial bootstrap: prefer locally compiled video scene when present, else bundled benchmark
+// Initial bootstrap: probe locally compiled video scenes, hide missing ones, and prefer the newest available
 syncRangeSlider(timelineSlider);
-const localClipUrl = '/scenes/lotr_they_stole_it.srm.json';
-try {
-  const probe = await fetch(localClipUrl, { method: 'HEAD' });
-  const isJson = probe.ok && (probe.headers.get('content-type') ?? '').includes('json');
-  if (isJson) {
-    sceneSelect.value = localClipUrl;
-  } else {
-    const opt = sceneSelect.querySelector<HTMLOptionElement>(`option[value="${localClipUrl}"]`);
+const localClipUrls = [
+  '/scenes/lotr_they_stole_it.srm.json',
+  '/scenes/lotr_worth_fighting_for.srm.json',
+  '/scenes/lotr_man_flesh.srm.json',
+];
+let preferredUrl = '/scenes/atrium_walkthrough.srm.json';
+for (const clipUrl of localClipUrls) {
+  try {
+    const probe = await fetch(clipUrl, { method: 'HEAD' });
+    const isJson = probe.ok && (probe.headers.get('content-type') ?? '').includes('json');
+    if (isJson) {
+      if (preferredUrl === '/scenes/atrium_walkthrough.srm.json') {
+        preferredUrl = clipUrl;
+      }
+    } else {
+      const opt = sceneSelect.querySelector<HTMLOptionElement>(`option[value="${clipUrl}"]`);
+      if (opt) opt.hidden = true;
+    }
+  } catch {
+    const opt = sceneSelect.querySelector<HTMLOptionElement>(`option[value="${clipUrl}"]`);
     if (opt) opt.hidden = true;
-    sceneSelect.value = '/scenes/atrium_walkthrough.srm.json';
   }
-} catch {
-  sceneSelect.value = '/scenes/atrium_walkthrough.srm.json';
 }
+sceneSelect.value = preferredUrl;
 await fetchAndLoadSceneUrl(sceneSelect.value);

@@ -99,6 +99,8 @@ export const ReconstructedMeshSchema = z.object({
   faces: z.array(
     z.tuple([z.number().int().min(0), z.number().int().min(0), z.number().int().min(0)]),
   ),
+  uvs: z.array(z.tuple([z.number(), z.number()])).optional(),
+  texture_uri: z.string().optional(),
   vertex_colors: z.array(Vec3Schema).optional(),
   ref_keypoints_3d: z.array(Keypoint3DSchema).optional(),
 });
@@ -108,6 +110,8 @@ export const HybridMeshSchema = z.object({
   faces: z.array(
     z.tuple([z.number().int().min(0), z.number().int().min(0), z.number().int().min(0)]),
   ),
+  uvs: z.array(z.tuple([z.number(), z.number()])).optional(),
+  texture_uri: z.string().optional(),
   vertex_colors: z.array(Vec3Schema).optional(),
   skin_indices: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).optional(),
   skin_weights: z.array(z.tuple([z.number(), z.number()])).optional(),
@@ -118,6 +122,7 @@ export const HybridMeshSchema = z.object({
 export const ReconstructedEntitySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  shot_id: z.string().min(1).optional(),
   layer: z.enum(['environment', 'objects']),
   category: EntityCategorySchema,
   parent_id: z.string().nullable(),
@@ -161,6 +166,16 @@ export const ReconstructedEntitySchema = z.object({
   transform_track: z.array(TransformSampleSchema).min(1),
 });
 
+export const ShotSegmentSchema = z.object({
+  id: z.string().min(1),
+  index: z.number().int().min(0),
+  start_time: z.number().min(0),
+  end_time: z.number().min(0),
+  ref_time: z.number().min(0),
+  bg_plate_uri: z.string().optional(),
+  entity_ids: z.array(z.string()),
+});
+
 export const CameraPoseSampleSchema = z.object({
   time: z.number().min(0),
   position: Vec3Schema,
@@ -201,6 +216,7 @@ export const SceneReconstructionManifestSchema = z.object({
     keyframes: z.array(z.number().min(0)),
     scene_cuts: z.array(z.number().min(0)),
   }),
+  shots: z.array(ShotSegmentSchema).optional(),
   camera: z.object({
     id: z.string(),
     intrinsics: z.object({
@@ -240,6 +256,7 @@ export type TransformSample = z.infer<typeof TransformSampleSchema>;
 export type ReconstructedMesh = z.infer<typeof ReconstructedMeshSchema>;
 export type HybridMesh = z.infer<typeof HybridMeshSchema>;
 export type ReconstructedEntity = z.infer<typeof ReconstructedEntitySchema>;
+export type ShotSegment = z.infer<typeof ShotSegmentSchema>;
 export type CameraPoseSample = z.infer<typeof CameraPoseSampleSchema>;
 export type SceneReconstructionManifest = z.infer<typeof SceneReconstructionManifestSchema>;
 

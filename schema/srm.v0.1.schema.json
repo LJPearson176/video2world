@@ -152,12 +152,33 @@
       },
       "additionalProperties": false
     },
+    "shots": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/shot_segment" }
+    },
     "entities": {
       "type": "array",
       "items": { "$ref": "#/$defs/entity" }
     }
   },
   "$defs": {
+    "shot_segment": {
+      "type": "object",
+      "required": ["id", "index", "start_time", "end_time", "ref_time", "entity_ids"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "index": { "type": "integer", "minimum": 0 },
+        "start_time": { "type": "number", "minimum": 0 },
+        "end_time": { "type": "number", "minimum": 0 },
+        "ref_time": { "type": "number", "minimum": 0 },
+        "bg_plate_uri": { "type": "string" },
+        "entity_ids": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
     "vec3": {
       "type": "array",
       "items": { "type": "number" },
@@ -192,6 +213,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "name": { "type": "string", "minLength": 1 },
+        "shot_id": { "type": "string", "minLength": 1 },
         "layer": { "type": "string", "enum": ["environment", "objects"] },
         "category": {
           "type": "string",
@@ -312,6 +334,16 @@
                   "type": "array",
                   "items": { "$ref": "#/$defs/vec3" }
                 },
+                "uvs": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "texture_uri": { "type": "string" },
                 "ref_keypoints_3d": {
                   "type": "array",
                   "items": {
@@ -345,6 +377,16 @@
                   "type": "array",
                   "items": { "$ref": "#/$defs/vec3" }
                 },
+                "uvs": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "texture_uri": { "type": "string" },
                 "skin_indices": {
                   "type": "array",
                   "items": {

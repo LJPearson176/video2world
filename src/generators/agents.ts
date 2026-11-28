@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Keypoint3D, ReconstructedEntity } from '../schema/srm';
 import {
   type ArticulationRig,
+  boolParam,
   createEntityMaterial,
   type GeneratorBuildOptions,
   numParam,
@@ -51,8 +52,20 @@ function buildKeypointDrivenHumanoid(
   const thighRadius = numParam(params, 'thighRadius', limbThickness * 1.26);
   const shinRadius = numParam(params, 'shinRadius', limbThickness * 0.96);
 
-  const skinMat = createEntityMaterial(entity, 1.05);
-  const muscleMat = createEntityMaterial(entity, 0.88);
+  // Keep tracked avatars readable against dark film frames and reconstructed
+  // backdrops while retaining each subject's sampled clothing color.
+  const skinMat = createEntityMaterial(entity, 1.55);
+  const muscleMat = createEntityMaterial(entity, 1.3);
+  skinMat.emissive.setHex(0x111717);
+  skinMat.emissiveIntensity = 0.45;
+  muscleMat.emissive.setHex(0x111717);
+  muscleMat.emissiveIntensity = 0.4;
+  const faceMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#b9957e'),
+    roughness: 0.74,
+    metalness: 0.0,
+  });
+  faceMat.userData.baseColorHex = 0xb9957e;
   const darkMat = createEntityMaterial(entity, 0.42);
   const eyeMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#cbe5f6'),
@@ -73,7 +86,7 @@ function buildKeypointDrivenHumanoid(
   const headGroup = new THREE.Group();
   const cranium = new THREE.Mesh(
     new THREE.SphereGeometry(headRadius, radialSegs + 2, radialSegs),
-    skinMat,
+    faceMat,
   );
   cranium.scale.set(0.92, 1.08, 1.02);
   cranium.castShadow = true;
@@ -82,7 +95,7 @@ function buildKeypointDrivenHumanoid(
   // Brow ridge + jaw
   const jaw = new THREE.Mesh(
     new THREE.SphereGeometry(headRadius * 0.68, radialSegs, 6),
-    muscleMat,
+    faceMat,
   );
   jaw.position.set(0, -headRadius * 0.42, headRadius * 0.22);
   jaw.scale.set(0.8, 0.78, 0.86);
@@ -257,7 +270,7 @@ export function buildProceduralHumanoid(
   const has3dKeypoints = Boolean(
     entity.transform_track[0]?.keypoints_3d &&
       entity.transform_track[0].keypoints_3d.length >= 17,
-  );
+  ) && boolParam(entity.representations.procedural.parameters, 'usePoseTracking', true);
 
   if (opts.lod === 'L1') {
     const root = new THREE.Group();
@@ -286,8 +299,12 @@ export function buildProceduralHumanoid(
   const torsoDepth = numParam(params, 'torsoDepth', 0.24);
   const strideScale = numParam(params, 'strideScale', 1.0);
 
-  const coatMat = createEntityMaterial(entity, 1.0);
-  const trouserMat = createEntityMaterial(entity, 0.58);
+  const coatMat = createEntityMaterial(entity, 1.45);
+  coatMat.emissive.setHex(0x101515);
+  coatMat.emissiveIntensity = 0.35;
+  const trouserMat = createEntityMaterial(entity, 0.9);
+  trouserMat.emissive.setHex(0x101515);
+  trouserMat.emissiveIntensity = 0.25;
   const skinMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#e6bea5'),
     roughness: 0.65,

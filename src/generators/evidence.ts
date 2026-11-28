@@ -202,8 +202,25 @@ export function buildObservedPointCloudFromGroup(
   return group;
 }
 
+const sharedTextureLoader = new THREE.TextureLoader();
+const sharedAtlasCache = new Map<string, THREE.Texture>();
+
+function loadCachedAtlasTexture(uri: string): THREE.Texture {
+  const existing = sharedAtlasCache.get(uri);
+  if (existing) return existing;
+  const tex = sharedTextureLoader.load(uri);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 4;
+  tex.generateMipmaps = false;
+  tex.userData.sharedAtlas = true;
+  sharedAtlasCache.set(uri, tex);
+  return tex;
+}
+
 /**
- * Builds a vertex-colored Three.js mesh directly from Depth Anything V2 + RGB
+ * Builds a UV-textured or vertex-colored Three.js mesh directly from Depth Anything V2 + RGB
  * triangulated surface observations (`reconstructed_mesh`), optionally attaching
  * 13-bone LBS articulation when `ref_keypoints_3d` is available.
  */
@@ -214,6 +231,10 @@ export function buildReconstructedMeshFromData(
     restPositions: Float32Array,
     refKps: NonNullable<NonNullable<ReconstructedEntity['representations']['reconstructed_mesh']>['ref_keypoints_3d']>,
   ) => import('./types').ArticulationRig,
+  applyProjectiveShader?: (
+    material: THREE.MeshStandardMaterial,
+    mode: 'dynamic_video' | 'static_bg_plate',
+  ) => unknown,
 ): { root: THREE.Group; rig?: import('./types').ArticulationRig } | null {
   const rm = entity.representations.reconstructed_mesh;
   if (!rm || rm.vertices.length < 3 || rm.faces.length < 1) {
@@ -241,9 +262,21 @@ export function buildReconstructedMeshFromData(
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geom.setIndex(new THREE.BufferAttribute(indices, 1));
 
+  const hasUvs = Boolean(rm.uvs) && rm.uvs!.length === nVerts;
+  if (hasUvs && rm.uvs) {
+    const uvs = new Float32Array(nVerts * 2);
+    for (let i = 0; i < nVerts; i++) {
+      uvs[i * 2] = rm.uvs[i][0];
+      uvs[i * 2 + 1] = rm.uvs[i][1];
+    }
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  }
+
+  const atlasTex = hasUvs && rm.texture_uri ? loadCachedAtlasTexture(rm.texture_uri) : null;
+
   const hasVertexColors =
-    Boolean(rm.vertex_colors) && rm.vertex_colors!.length === nVerts;
-  if (hasVertexColors && rm.vertex_colors) {
+    !atlasTex && Boolean(rm.vertex_colors) && rm.vertex_colors!.length === nVerts;
+  if (rm.vertex_colors && rm.vertex_colors.length === nVerts) {
     const colors = new Float32Array(nVerts * 3);
     for (let i = 0; i < nVerts; i++) {
       colors[i * 3] = rm.vertex_colors[i][0];
@@ -255,16 +288,29 @@ export function buildReconstructedMeshFromData(
   geom.computeVertexNormals();
 
   const mat = new THREE.MeshStandardMaterial({
-    color: hasVertexColors ? 0xffffff : new THREE.Color(entity.material.base_color),
+    color: atlasTex || hasVertexColors ? 0xffffff : new THREE.Color(entity.material.base_color),
+    map: atlasTex,
+    emissive: atlasTex ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+    emissiveMap: atlasTex,
+    emissiveIntensity: atlasTex ? 0.30 : 0.0,
     vertexColors: hasVertexColors,
     roughness: entity.material.roughness,
     metalness: entity.material.metalness,
     side: THREE.DoubleSide,
   });
-  mat.userData.baseColorHex = hasVertexColors
-    ? 0xffffff
-    : new THREE.Color(entity.material.base_color).getHex();
+  mat.userData.baseColorHex =
+    atlasTex || hasVertexColors
+      ? 0xffffff
+      : new THREE.Color(entity.material.base_color).getHex();
   mat.userData.hasVertexColors = hasVertexColors;
+  mat.userData.baseMap = atlasTex;
+  mat.userData.baseEmissiveIntensity = atlasTex ? 0.30 : 0.0;
+
+  if (!entity.is_static) {
+    applyProjectiveShader?.(mat, 'dynamic_video');
+  } else if (!atlasTex) {
+    applyProjectiveShader?.(mat, 'static_bg_plate');
+  }
 
   const mesh = new THREE.Mesh(geom, mat);
   mesh.castShadow = true;
@@ -280,9 +326,9 @@ export function buildReconstructedMeshFromData(
 }
 
 /**
- * Builds an L4 Hybrid Skinned & Camera-Projected Three.js mesh (`hybrid_mesh`),
- * combining closed 360-degree 13-bone LBS anatomy + Depth Anything V2 front relief
- * + live video / clean background plate projective texturing.
+ * Builds an L4 Hybrid Skinned & UV-Atlas / Camera-Projected Three.js mesh (`hybrid_mesh`),
+ * combining watertight 360-degree silhouette-inflated Depth Anything V2 relief + 13-bone LBS
+ * + full-resolution front/dorsal UV atlas + live video facial/body projection.
  */
 export function buildHybridMeshFromData(
   entity: ReconstructedEntity,
@@ -317,9 +363,21 @@ export function buildHybridMeshFromData(
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geom.setIndex(new THREE.BufferAttribute(indices, 1));
 
+  const hasUvs = Boolean(hm.uvs) && hm.uvs!.length === nVerts;
+  if (hasUvs && hm.uvs) {
+    const uvs = new Float32Array(nVerts * 2);
+    for (let i = 0; i < nVerts; i++) {
+      uvs[i * 2] = hm.uvs[i][0];
+      uvs[i * 2 + 1] = hm.uvs[i][1];
+    }
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  }
+
+  const atlasTex = hasUvs && hm.texture_uri ? loadCachedAtlasTexture(hm.texture_uri) : null;
+
   const hasVertexColors =
-    Boolean(hm.vertex_colors) && hm.vertex_colors!.length === nVerts;
-  if (hasVertexColors && hm.vertex_colors) {
+    !atlasTex && Boolean(hm.vertex_colors) && hm.vertex_colors!.length === nVerts;
+  if (hm.vertex_colors && hm.vertex_colors.length === nVerts) {
     const colors = new Float32Array(nVerts * 3);
     for (let i = 0; i < nVerts; i++) {
       colors[i * 3] = hm.vertex_colors[i][0];
@@ -332,19 +390,28 @@ export function buildHybridMeshFromData(
 
   const isClosedCharacter = hm.projective_tex === 'dynamic_video';
   const mat = new THREE.MeshStandardMaterial({
-    color: hasVertexColors ? 0xffffff : new THREE.Color(entity.material.base_color),
+    color: atlasTex || hasVertexColors ? 0xffffff : new THREE.Color(entity.material.base_color),
+    map: atlasTex,
+    emissive: atlasTex ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+    emissiveMap: atlasTex,
+    emissiveIntensity: atlasTex ? 0.30 : 0.0,
     vertexColors: hasVertexColors,
     roughness: entity.material.roughness,
     metalness: entity.material.metalness,
     side: isClosedCharacter ? THREE.FrontSide : THREE.DoubleSide,
   });
-  mat.userData.baseColorHex = hasVertexColors
-    ? 0xffffff
-    : new THREE.Color(entity.material.base_color).getHex();
+  mat.userData.baseColorHex =
+    atlasTex || hasVertexColors
+      ? 0xffffff
+      : new THREE.Color(entity.material.base_color).getHex();
   mat.userData.hasVertexColors = hasVertexColors;
+  mat.userData.baseMap = atlasTex;
+  mat.userData.baseEmissiveIntensity = atlasTex ? 0.30 : 0.0;
 
-  if (hm.projective_tex && hm.projective_tex !== 'none') {
-    hooks.applyProjectiveShader(mat, hm.projective_tex);
+  if (hm.projective_tex === 'dynamic_video') {
+    hooks.applyProjectiveShader(mat, 'dynamic_video');
+  } else if (hm.projective_tex === 'static_bg_plate' && !atlasTex) {
+    hooks.applyProjectiveShader(mat, 'static_bg_plate');
   }
 
   const mesh = new THREE.Mesh(geom, mat);

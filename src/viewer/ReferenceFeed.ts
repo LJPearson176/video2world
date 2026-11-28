@@ -199,6 +199,14 @@ export class ReferenceFeed {
     this.hasRgbVideo = this.bindSingleVideo(this.videoRgb, bundle.rgbUri);
     this.hasDepthVideo = this.bindSingleVideo(this.videoDepth, bundle.depthUri);
     this.hasMasksVideo = this.bindSingleVideo(this.videoMasks, bundle.masksUri);
+    if (this.hasDepthVideo) {
+      this.ctxDepth.fillStyle = '#090817';
+      this.ctxDepth.fillRect(0, 0, this.width, this.height);
+      this.ctxDepth.fillStyle = '#c4b5fd';
+      this.ctxDepth.font = '12px sans-serif';
+      this.ctxDepth.textAlign = 'center';
+      this.ctxDepth.fillText('Loading depth…', this.width / 2, this.height / 2);
+    }
   }
 
   public attachVideoFile(url: string | null): void {
@@ -279,7 +287,10 @@ export class ReferenceFeed {
     const masksReady = this.hasMasksVideo && this.videoMasks.readyState >= 2;
 
     const needSynthRgb = !rgbReady;
-    const needSynthDepth = !depthReady;
+    // A compiled depth stream is a full-frame, time-locked video. During a seek
+    // it may briefly report readyState < 2; keep the last decoded depth frame
+    // instead of replacing it with an unrelated depth render of the 3D viewport.
+    const needSynthDepth = !this.hasDepthVideo;
     const needSynthMasks = !masksReady;
 
     if (needSynthRgb || needSynthDepth || needSynthMasks) {
@@ -376,7 +387,7 @@ export class ReferenceFeed {
     // --- WINDOW 2: Depth Anything V2 ---
     if (depthReady) {
       this.ctxDepth.drawImage(this.videoDepth, 0, 0, w, h);
-    } else {
+    } else if (!this.hasDepthVideo) {
       const out = this.imgDepth.data;
       for (let y = 0; y < h; y++) {
         const srcRow = (h - 1 - y) * w * 4;

@@ -45,14 +45,17 @@ function computeHeadMatrix(j: ReadonlyArray<THREE.Vector3>, outMat: THREE.Matrix
     .multiplyScalar(0.35)
     .addScaledVector(j[0], 0.3);
 
+  const shRL = new THREE.Vector3().subVectors(j[5], j[6]);
+  if (shRL.lengthSq() < 1e-6) shRL.set(1, 0, 0);
+  else shRL.normalize();
+
   const earRL = new THREE.Vector3().subVectors(j[3], j[4]);
-  if (earRL.lengthSq() < 1e-5) {
-    earRL.subVectors(j[5], j[6]);
-  }
-  if (earRL.lengthSq() < 1e-6) {
-    earRL.set(1, 0, 0);
+  if (earRL.lengthSq() < 1e-4) {
+    earRL.copy(shRL);
   } else {
     earRL.normalize();
+    if (earRL.dot(shRL) < 0) earRL.negate();
+    earRL.lerp(shRL, 0.45).normalize();
   }
 
   const hFwd = new THREE.Vector3().subVectors(j[0], headCenter);
@@ -380,19 +383,37 @@ export function createKeypointSkinnedMeshRig(
         const p0y = m0[1] * vx + m0[5] * vy + m0[9] * vz + m0[13];
         const p0z = m0[2] * vx + m0[6] * vy + m0[10] * vz + m0[14];
 
+        let sx: number;
+        let sy: number;
+        let sz: number;
         if (w1 < 1e-4 || b0 === b1) {
-          outArr[v * 3] = p0x;
-          outArr[v * 3 + 1] = p0y;
-          outArr[v * 3 + 2] = p0z;
+          sx = p0x;
+          sy = p0y;
+          sz = p0z;
         } else {
           const m1 = boneDeltaMats[b1].elements;
           const p1x = m1[0] * vx + m1[4] * vy + m1[8] * vz + m1[12];
           const p1y = m1[1] * vx + m1[5] * vy + m1[9] * vz + m1[13];
           const p1z = m1[2] * vx + m1[6] * vy + m1[10] * vz + m1[14];
 
-          outArr[v * 3] = w0 * p0x + w1 * p1x;
-          outArr[v * 3 + 1] = w0 * p0y + w1 * p1y;
-          outArr[v * 3 + 2] = w0 * p0z + w1 * p1z;
+          sx = w0 * p0x + w1 * p1x;
+          sy = w0 * p0y + w1 * p1y;
+          sz = w0 * p0z + w1 * p1z;
+        }
+
+        const dx = sx - vx;
+        const dy = sy - vy;
+        const dz = sz - vz;
+        const dLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (dLen > 0.24) {
+          const sClamp = (0.24 + 0.08 * Math.tanh((dLen - 0.24) / 0.08)) / dLen;
+          outArr[v * 3] = vx + dx * sClamp;
+          outArr[v * 3 + 1] = vy + dy * sClamp;
+          outArr[v * 3 + 2] = vz + dz * sClamp;
+        } else {
+          outArr[v * 3] = sx;
+          outArr[v * 3 + 1] = sy;
+          outArr[v * 3 + 2] = sz;
         }
       }
 
@@ -427,8 +448,8 @@ export function applyProjectiveCameraShader(
     uProjViewProj: { value: new THREE.Matrix4() },
     uProjCamPos: { value: new THREE.Vector3(0, 1.2, 3) },
     uProjStrength: { value: 0.0 },
-    uProjMinCos: { value: mode === 'dynamic_video' ? 0.34 : 0.06 },
-    uProjCosRamp: { value: mode === 'dynamic_video' ? 0.34 : 0.20 },
+    uProjMinCos: { value: mode === 'dynamic_video' ? 0.50 : 0.06 },
+    uProjCosRamp: { value: mode === 'dynamic_video' ? 0.30 : 0.20 },
   };
 
   material.userData.projectiveMode = mode;

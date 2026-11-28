@@ -3,7 +3,7 @@
   "scene_id": "atrium_walkthrough_001",
   "title": "Courtyard Atrium Walkthrough \u2014 Occlusion & Epistemic Benchmark",
   "description": "16.0s handheld capture of an architectural courtyard with two moving pedestrians and an autonomous delivery rover. Demonstrates persistent metric scene graph compilation, L0-L3 procedural abstraction switching, foreground pier occlusion (person_001), and frustum exit tracking (vehicle_001).",
-  "compiled_at": "2026-11-27T23:34:50Z",
+  "compiled_at": "2026-11-28T15:12:18Z",
   "coordinate_system": {
     "frame": "world_metric",
     "handedness": "right_handed",
@@ -2202,9 +2202,9 @@
             0.3285
           ],
           "articulation": {
-            "head_yaw": -0.0558,
             "stride_phase": 23.12,
-            "walk_speed": 0.6003
+            "walk_speed": 0.6003,
+            "head_yaw": -0.0558
           }
         },
         {
@@ -2228,9 +2228,9 @@
             0.506
           ],
           "articulation": {
-            "head_yaw": -0.0316,
             "stride_phase": 24.48,
-            "walk_speed": 0.6005
+            "walk_speed": 0.6005,
+            "head_yaw": -0.0316
           }
         },
         {
@@ -2254,9 +2254,9 @@
             0.6125
           ],
           "articulation": {
-            "head_yaw": -0.0075,
             "stride_phase": 25.84,
-            "walk_speed": 0.6007
+            "walk_speed": 0.6007,
+            "head_yaw": -0.0075
           }
         },
         {
@@ -2280,9 +2280,9 @@
             0.648
           ],
           "articulation": {
-            "head_yaw": 0.0166,
             "stride_phase": 27.2,
-            "walk_speed": 0.6009
+            "walk_speed": 0.6009,
+            "head_yaw": 0.0166
           }
         },
         {
@@ -2306,9 +2306,9 @@
             0.6125
           ],
           "articulation": {
-            "head_yaw": 0.0407,
             "stride_phase": 28.56,
-            "walk_speed": 0.6011
+            "walk_speed": 0.6011,
+            "head_yaw": 0.0407
           }
         },
         {
@@ -2332,9 +2332,9 @@
             0.506
           ],
           "articulation": {
-            "head_yaw": 0.0649,
             "stride_phase": 29.92,
-            "walk_speed": 0.6013
+            "walk_speed": 0.6013,
+            "head_yaw": 0.0649
           }
         },
         {
@@ -2358,9 +2358,9 @@
             0.3285
           ],
           "articulation": {
-            "head_yaw": 0.089,
             "stride_phase": 31.28,
-            "walk_speed": 0.6015
+            "walk_speed": 0.6015,
+            "head_yaw": 0.089
           }
         },
         {
@@ -3361,9 +3361,9 @@
             0.3248
           ],
           "articulation": {
-            "head_yaw": 0.0214,
             "stride_phase": 11.16,
-            "walk_speed": 0.56
+            "walk_speed": 0.56,
+            "head_yaw": 0.0214
           }
         },
         {
@@ -3387,9 +3387,9 @@
             0.5152
           ],
           "articulation": {
-            "head_yaw": 0.0106,
             "stride_phase": 12.4,
-            "walk_speed": 0.56
+            "walk_speed": 0.56,
+            "head_yaw": 0.0106
           }
         },
         {
@@ -3413,9 +3413,9 @@
             0.6512
           ],
           "articulation": {
-            "head_yaw": -0.0003,
             "stride_phase": 13.64,
-            "walk_speed": 0.56
+            "walk_speed": 0.56,
+            "head_yaw": -0.0003
           }
         },
         {
@@ -3439,9 +3439,9 @@
             0.7328
           ],
           "articulation": {
-            "head_yaw": -0.0111,
             "stride_phase": 14.88,
-            "walk_speed": 0.56
+            "walk_speed": 0.56,
+            "head_yaw": -0.0111
           }
         },
         {
@@ -3465,9 +3465,9 @@
             0.76
           ],
           "articulation": {
-            "head_yaw": -0.0219,
             "stride_phase": 16.12,
-            "walk_speed": 0.56
+            "walk_speed": 0.56,
+            "head_yaw": -0.0219
           }
         },
         {
@@ -3491,9 +3491,9 @@
             0.7328
           ],
           "articulation": {
-            "head_yaw": -0.0327,
             "stride_phase": 17.36,
-            "walk_speed": 0.56
+            "walk_speed": 0.56,
+            "head_yaw": -0.0327
           }
         },
         {
@@ -3517,9 +3517,9 @@
             0.6512
           ],
           "articulation": {
-            "head_yaw": -0.0435,
             "stride_phase": 18.6,
-            "walk_speed": 0.56
+            "walk_speed": 0.56,
+            "head_yaw": -0.0435
           }
         },
         {
@@ -3543,9 +3543,9 @@
             0.5152
           ],
           "articulation": {
-            "head_yaw": -0.0544,
             "stride_phase": 19.84,
-            "walk_speed": 0.56
+            "walk_speed": 0.56,
+            "head_yaw": -0.0544
           }
         },
         {
@@ -3569,9 +3569,9 @@
             0.3248
           ],
           "articulation": {
-            "head_yaw": -0.0652,
             "stride_phase": 21.08,
-            "walk_speed": 0.56
+            "walk_speed": 0.56,
+            "head_yaw": -0.0652
           }
         },
         {
